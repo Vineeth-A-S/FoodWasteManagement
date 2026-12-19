@@ -1,0 +1,84 @@
+const API_BASE = "/api";
+
+function getStoredTokens() {
+  try {
+    const raw = localStorage.getItem("hl_auth");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuth(payload) {
+  if (!payload) {
+    localStorage.removeItem("hl_auth");
+  } else {
+    localStorage.setItem("hl_auth", JSON.stringify(payload));
+  }
+}
+
+async function refreshAccessToken() {
+  const stored = getStoredTokens();
+  if (!stored?.refresh) return null;
+  try {
+    const res = await fetch(`${API_BASE}/auth/refresh/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh: stored.refresh }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const updated = { ...stored, access: data.access };
+    setStoredAuth(updated);
+    return data.access;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiRequest(path, options = {}) {
+  const stored = getStoredTokens();
+  const isFormData = options.body instanceof FormData;
+  const headers = {
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
+    ...(options.headers || {}),
+  };
+
+  if (stored?.access) {
+    headers.Authorization = `Bearer ${stored.access}`;
+  }
+
+  let response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (response.status === 401 && stored?.refresh && !options._retried) {
+    const newAccess = await refreshAccessToken();
+    if (newAccess) {
+      headers.Authorization = `Bearer ${newAccess}`;
+      response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers,
+        _retried: true,
+      });
+    }
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  const data = contentType.includes("application/json")
+    ? await response.json()
+    : await response.text();
+
+  if (!response.ok) {
+    const msg =
+      typeof data === "object" && data !== null
+        ? data.detail ||
+          Object.entries(data)
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join(" | ")
+        : `Request failed (${response.status})`;
+    throw new Error(msg);
+  }
+  return data;
+}
