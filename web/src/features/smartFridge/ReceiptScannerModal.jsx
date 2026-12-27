@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Camera, CheckCircle2, FileText, Upload, X } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, FileText, Plus, Trash2, Upload, X } from "lucide-react";
 
 export default function ReceiptScannerModal({
   activeDraft,
@@ -15,7 +15,14 @@ export default function ReceiptScannerModal({
 
   useEffect(() => {
     if (activeDraft?.extracted_items) {
-      setEditableItems(activeDraft.extracted_items.map((item) => ({ ...item })));
+      const fallbackDate =
+        activeDraft.purchase_date || new Date().toISOString().slice(0, 10);
+      setEditableItems(
+        activeDraft.extracted_items.map((item) => ({
+          ...item,
+          purchase_date: item.purchase_date || fallbackDate,
+        }))
+      );
     }
   }, [activeDraft]);
 
@@ -25,11 +32,33 @@ export default function ReceiptScannerModal({
     );
   };
 
+  const addBlankRow = () => {
+    const defaultDate = activeDraft?.purchase_date || new Date().toISOString().slice(0, 10);
+    setEditableItems((prev) => [
+      ...prev,
+      {
+        raw_name: "Added by you",
+        name: "",
+        quantity: 1,
+        storage_location: "fridge",
+        shelf_life_days: 5,
+        purchase_date: defaultDate,
+        needs_review: false,
+      },
+    ]);
+  };
+
+  const removeRow = (idx) => {
+    setEditableItems((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const validItems = editableItems.filter((it) => String(it.name || "").trim().length > 0);
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Receipt OCR Scanner">
-      <div className="modal-card" style={{ maxWidth: 820 }}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Scan a Grocery Receipt">
+      <div className="modal-card" style={{ maxWidth: 860 }}>
         <div className="row-between" style={{ marginBottom: "0.75rem" }}>
-          <h3>Receipt & Label OCR Pipeline (Assistive Draft)</h3>
+          <h3>Scan a Grocery Receipt</h3>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close modal">
             <X size={16} />
           </button>
@@ -38,14 +67,15 @@ export default function ReceiptScannerModal({
         {!activeDraft ? (
           <div>
             <p className="muted" style={{ fontSize: "0.88rem" }}>
-              Images pass through <strong>Capture → EXIF Orientation → Crop → Contrast Boost → OCR → Shelf-Life Normalization</strong>.
-              OCR results always require household confirmation before setting reminders.
+              Upload a photo of your grocery bill or paste your shopping list below. We&apos;ll
+              read the item names, quantities, and purchase date so you can double-check and
+              save them to your fridge.
             </p>
 
             <div className="grid-2" style={{ gap: "0.85rem", marginBottom: "1rem" }}>
               <div className="card" style={{ boxShadow: "none", background: "var(--surface-alt)" }}>
                 <label htmlFor="ocr-file" style={{ fontWeight: 700, display: "block", marginBottom: 6 }}>
-                  <Camera size={15} style={{ verticalAlign: "text-bottom" }} /> Upload Receipt / Label Photo
+                  <Camera size={15} style={{ verticalAlign: "text-bottom" }} /> Upload Receipt Photo
                 </label>
                 <input
                   id="ocr-file"
@@ -62,7 +92,7 @@ export default function ReceiptScannerModal({
 
               <div className="card" style={{ boxShadow: "none", background: "var(--surface-alt)" }}>
                 <strong style={{ display: "block", marginBottom: 6 }}>
-                  Quick Sample Receipts (Pilot Test)
+                  Try a Sample Receipt
                 </strong>
                 <div className="row-gap">
                   <button
@@ -71,7 +101,7 @@ export default function ReceiptScannerModal({
                     disabled={scanning}
                     onClick={() => onScan({ sampleKey: "bengaluru_grocery", source: "text_paste" })}
                   >
-                    Clean Grocery Receipt
+                    Clear Grocery Bill
                   </button>
                   <button
                     type="button"
@@ -79,7 +109,7 @@ export default function ReceiptScannerModal({
                     disabled={scanning}
                     onClick={() => onScan({ sampleKey: "faded_handwritten", source: "text_paste" })}
                   >
-                    Faded / Noisy Receipt (Low Confidence)
+                    Blurry / Short-hand Note
                   </button>
                 </div>
               </div>
@@ -87,14 +117,14 @@ export default function ReceiptScannerModal({
 
             <div className="field">
               <label htmlFor="ocr-text">
-                <FileText size={14} style={{ verticalAlign: "text-bottom" }} /> Or Paste / Edit Receipt Lines
+                <FileText size={14} style={{ verticalAlign: "text-bottom" }} /> Or Paste Your Shopping List
               </label>
               <textarea
                 id="ocr-text"
                 className="textarea"
                 placeholder={
                   sampleReceipts?.bengaluru_grocery ||
-                  "e.g.\nNandini Milk 1L x2\nSpinach 1 bunch\nSandwich Bread x1"
+                  "e.g.\nDATE: 2026-12-24\nNandini Milk 1L x2\nSpinach 1 bunch\nSandwich Bread x1"
                 }
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
@@ -117,7 +147,7 @@ export default function ReceiptScannerModal({
                   })
                 }
               >
-                <Upload size={15} /> {scanning ? "Processing Pipeline..." : "Run Preprocessing & OCR"}
+                <Upload size={15} /> {scanning ? "Reading receipt..." : "Read Receipt"}
               </button>
             </div>
           </div>
@@ -129,49 +159,51 @@ export default function ReceiptScannerModal({
               }`}
             >
               <span>
-                {activeDraft.status === "needs_review" ? (
+                {editableItems.length === 0 ? (
                   <>
                     <AlertTriangle size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
-                    <strong>Low OCR confidence ({Math.round(activeDraft.confidence_score * 100)}%).</strong>{" "}
-                    Please review and correct flagged fields before adding to your Smart-Fridge.
+                    <strong>No items were read from that photo.</strong> Try a brighter, closer
+                    receipt photo or add your items manually below.
+                  </>
+                ) : activeDraft.status === "needs_review" ? (
+                  <>
+                    <AlertTriangle size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
+                    <strong>Some details need a quick look.</strong> Please check highlighted
+                    items and the purchase date below before saving.
                   </>
                 ) : (
                   <>
                     <CheckCircle2 size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
-                    <strong>Assistive OCR Draft Ready</strong> (Confidence:{" "}
-                    {Math.round(activeDraft.confidence_score * 100)}%). Confirm items below.
+                    <strong>We found {editableItems.length} items!</strong> Bought date:{" "}
+                    <span className="mono">{activeDraft.purchase_date || "Today"}</span>.
                   </>
                 )}
               </span>
-            </div>
-
-            <div className="grid-2" style={{ gap: "0.75rem", marginBottom: "0.85rem" }}>
-              <div className="card" style={{ boxShadow: "none", padding: "0.8rem" }}>
-                <strong style={{ fontSize: "0.84rem" }}>Preprocessing Pipeline Log</strong>
-                <ul style={{ margin: "0.4rem 0 0", paddingLeft: "1.1rem", fontSize: "0.8rem" }}>
-                  {(activeDraft.preprocessing_steps || []).map((st, i) => (
-                    <li key={i}>
-                      <strong>{st.step.replace(/_/g, " ")}:</strong> {st.detail}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {activeDraft.preprocessed_image && (
-                <div className="card decorative-only" style={{ boxShadow: "none", padding: "0.8rem" }}>
-                  <strong style={{ fontSize: "0.84rem", display: "block", marginBottom: 6 }}>
-                    Preprocessed Image (Cropped + Contrast Boost)
-                  </strong>
-                  <img
-                    src={activeDraft.preprocessed_image}
-                    alt="Preprocessed receipt"
-                    style={{ maxHeight: 140, width: "100%", objectFit: "contain", borderRadius: 8 }}
-                  />
-                </div>
+              {activeDraft.ocr_engine === "tesseract" && (
+                <span className="badge badge-green">Read from photo</span>
               )}
             </div>
 
-            <h4 style={{ marginBottom: "0.5rem" }}>Review & Confirm Extracted Items</h4>
+            {activeDraft.preprocessed_image && (
+              <div className="card decorative-only" style={{ boxShadow: "none", padding: "0.8rem", marginBottom: "0.85rem" }}>
+                <strong style={{ fontSize: "0.84rem", display: "block", marginBottom: 6 }}>
+                  Enhanced Receipt Photo
+                </strong>
+                <img
+                  src={activeDraft.preprocessed_image}
+                  alt="Enhanced receipt"
+                  style={{ maxHeight: 140, width: "100%", objectFit: "contain", borderRadius: 8 }}
+                />
+              </div>
+            )}
+
+            <div className="row-between" style={{ marginBottom: "0.5rem" }}>
+              <h4 style={{ margin: 0 }}>Check & Edit Your Items</h4>
+              <button type="button" className="btn btn-sm" onClick={addBlankRow}>
+                <Plus size={14} /> Add Missing Item
+              </button>
+            </div>
+
             <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem", marginBottom: "1rem" }}>
               {editableItems.map((it, idx) => (
                 <div
@@ -185,16 +217,28 @@ export default function ReceiptScannerModal({
                 >
                   <div className="row-between" style={{ marginBottom: "0.4rem" }}>
                     <span className="muted" style={{ fontSize: "0.78rem" }}>
-                      Raw OCR: <span className="mono">{it.raw_name}</span>
+                      Read from bill: <span className="mono">{it.raw_name}</span>
                     </span>
-                    <span className={`badge ${it.needs_review ? "badge-yellow" : "badge-green"}`}>
-                      Conf: {Math.round((it.confidence || 0.85) * 100)}%
-                    </span>
+                    <div className="row-gap">
+                      <span className={`badge ${it.needs_review ? "badge-yellow" : "badge-green"}`}>
+                        {it.needs_review ? "Please check" : "Looks good"}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        style={{ minHeight: 28, padding: "2px 8px" }}
+                        onClick={() => removeRow(idx)}
+                        aria-label="Remove item"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </div>
                   <div className="grid-4" style={{ gap: "0.5rem" }}>
                     <input
                       className="input"
                       aria-label="Item name"
+                      placeholder="Item name"
                       value={it.name}
                       onChange={(e) => updateField(idx, "name", e.target.value)}
                     />
@@ -207,6 +251,14 @@ export default function ReceiptScannerModal({
                       value={it.quantity}
                       onChange={(e) => updateField(idx, "quantity", Number(e.target.value))}
                     />
+                    <input
+                      type="date"
+                      className="input"
+                      aria-label="Date bought"
+                      title="Date of purchase"
+                      value={it.purchase_date || ""}
+                      onChange={(e) => updateField(idx, "purchase_date", e.target.value)}
+                    />
                     <select
                       className="select"
                       aria-label="Storage location"
@@ -217,15 +269,6 @@ export default function ReceiptScannerModal({
                       <option value="freezer">Freezer</option>
                       <option value="pantry">Pantry</option>
                     </select>
-                    <input
-                      type="number"
-                      min="1"
-                      className="input"
-                      aria-label="Estimated shelf life days"
-                      title="Shelf-life reminder days"
-                      value={it.shelf_life_days}
-                      onChange={(e) => updateField(idx, "shelf_life_days", Number(e.target.value))}
-                    />
                   </div>
                 </div>
               ))}
@@ -233,14 +276,15 @@ export default function ReceiptScannerModal({
 
             <div className="row-between">
               <button type="button" className="btn" onClick={onClose}>
-                Discard Draft
+                Cancel
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => onConfirm({ draftId: activeDraft.id, items: editableItems })}
+                disabled={validItems.length === 0}
+                onClick={() => onConfirm({ draftId: activeDraft.id, items: validItems })}
               >
-                <CheckCircle2 size={15} /> Confirm {editableItems.length} Items into Smart-Fridge
+                <CheckCircle2 size={15} /> Add {validItems.length} Items to My Fridge
               </button>
             </div>
           </div>

@@ -26,6 +26,13 @@ import {
   setMarketplaceFilters,
 } from "./marketplaceSlice";
 
+const SORT_PRESETS = [
+  { id: "best", label: "Best Match", alpha: 0.45, beta: 0.35, gamma: 0.2 },
+  { id: "closest", label: "Closest First", alpha: 0.8, beta: 0.1, gamma: 0.1 },
+  { id: "soonest", label: "Ending Soon", alpha: 0.15, beta: 0.75, gamma: 0.1 },
+  { id: "favorites", label: "Matches My Tastes", alpha: 0.2, beta: 0.2, gamma: 0.6 },
+];
+
 export default function MarketplacePage() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
@@ -35,6 +42,7 @@ export default function MarketplacePage() {
 
   const [tab, setTab] = useState("discover");
   const [selectedListing, setSelectedListing] = useState(null);
+  const [sortPreset, setSortPreset] = useState("best");
 
   const loadData = () => {
     dispatch(
@@ -55,6 +63,18 @@ export default function MarketplacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, user?.id]);
 
+  const handleSortChange = (presetId) => {
+    setSortPreset(presetId);
+    const preset = SORT_PRESETS.find((p) => p.id === presetId) || SORT_PRESETS[0];
+    dispatch(
+      setMarketplaceFilters({
+        alpha: preset.alpha,
+        beta: preset.beta,
+        gamma: preset.gamma,
+      })
+    );
+  };
+
   const handleReserveConfirm = async (payload) => {
     const res = await dispatch(reserveSurplusListing(payload));
     if (!res.error) {
@@ -67,10 +87,9 @@ export default function MarketplacePage() {
     <div>
       <div className="row-between" style={{ marginBottom: "1rem" }}>
         <div>
-          <h1>Surplus Marketplace & Household Waste Pool</h1>
+          <h1>Nearby Surplus Food</h1>
           <p className="muted" style={{ margin: 0 }}>
-            Hyper-local Haversine matching within {filters.radius_km} km, ranked by proximity,
-            time-to-expiry urgency, and category compatibility.
+            Fresh extra food from local shops and neighbors within {filters.radius_km} km of you.
           </p>
         </div>
 
@@ -80,21 +99,21 @@ export default function MarketplacePage() {
             className={`btn btn-sm ${tab === "discover" ? "btn-primary" : ""}`}
             onClick={() => setTab("discover")}
           >
-            <MapPin size={14} /> Nearby Surplus ({listings.length})
+            <MapPin size={14} /> Nearby Food ({listings.length})
           </button>
           <button
             type="button"
             className={`btn btn-sm ${tab === "reservations" ? "btn-primary" : ""}`}
             onClick={() => setTab("reservations")}
           >
-            <PackageCheck size={14} /> Reservations ({reservations.length})
+            <PackageCheck size={14} /> My Pickups ({reservations.length})
           </button>
           <button
             type="button"
             className={`btn btn-sm ${tab === "alerts" ? "btn-primary" : ""}`}
             onClick={() => setTab("alerts")}
           >
-            <Bell size={14} /> Alerts ({alerts.filter((a) => !a.acknowledged).length})
+            <Bell size={14} /> Notifications ({alerts.filter((a) => !a.acknowledged).length})
           </button>
         </div>
       </div>
@@ -128,11 +147,11 @@ export default function MarketplacePage() {
       {!user && (
         <div className="banner banner-warn">
           <span>
-            Browsing JP Nagar default hub (12.9063, 77.5857).{" "}
+            Showing food near JP Nagar.{" "}
             <Link to="/auth" style={{ textDecoration: "underline", fontWeight: 700 }}>
-              Sign in as Consumer, NGO, or Household
+              Sign in
             </Link>{" "}
-            to reserve bundles and unlock exact pickup addresses.
+            to reserve food and see the exact pickup address.
           </span>
         </div>
       )}
@@ -142,16 +161,16 @@ export default function MarketplacePage() {
           <section className="card" style={{ marginBottom: "1.15rem" }}>
             <div className="row-between" style={{ marginBottom: "0.75rem" }}>
               <strong className="row-gap">
-                <SlidersHorizontal size={16} /> Geofence & Ranking Parameters
+                <SlidersHorizontal size={16} /> Filter Nearby Food
               </strong>
               <button type="button" className="btn btn-sm" onClick={loadData}>
-                <RefreshCw size={14} /> Refresh Pool
+                <RefreshCw size={14} /> Refresh
               </button>
             </div>
 
             <div className="grid-4">
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="f-radius">Service Radius: {filters.radius_km} km</label>
+                <label htmlFor="f-radius">Distance: within {filters.radius_km} km</label>
                 <input
                   id="f-radius"
                   type="range"
@@ -166,7 +185,7 @@ export default function MarketplacePage() {
               </div>
 
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="f-source">Module Source</label>
+                <label htmlFor="f-source">From</label>
                 <select
                   id="f-source"
                   className="select"
@@ -175,14 +194,14 @@ export default function MarketplacePage() {
                     dispatch(setMarketplaceFilters({ module_source: e.target.value }))
                   }
                 >
-                  <option value="">All Sources</option>
-                  <option value="yellow_tag">Yellow Tag Retailers</option>
-                  <option value="household_surplus">Household Smart-Fridge Surplus</option>
+                  <option value="">Shops & Neighbors</option>
+                  <option value="yellow_tag">Local Shops</option>
+                  <option value="household_surplus">Neighbors</option>
                 </select>
               </div>
 
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="f-category">Category</label>
+                <label htmlFor="f-category">Food Type</label>
                 <select
                   id="f-category"
                   className="select"
@@ -191,83 +210,54 @@ export default function MarketplacePage() {
                     dispatch(setMarketplaceFilters({ category: e.target.value }))
                   }
                 >
-                  <option value="">All Categories</option>
-                  <option value="bakery">Bakery & Pastries</option>
-                  <option value="prepared_food">Prepared Food</option>
-                  <option value="produce">Fresh Produce</option>
+                  <option value="">All Food Types</option>
+                  <option value="bakery">Bakery</option>
+                  <option value="prepared_food">Cooked Meals</option>
+                  <option value="produce">Fruits & Veggies</option>
                   <option value="dairy">Dairy & Chilled</option>
-                  <option value="packaged">Packaged Pantry</option>
+                  <option value="packaged">Pantry Items</option>
                 </select>
               </div>
 
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="f-route">Redistribution Route</label>
+                <label htmlFor="f-route">Price</label>
                 <select
                   id="f-route"
                   className="select"
                   value={filters.route}
                   onChange={(e) => dispatch(setMarketplaceFilters({ route: e.target.value }))}
                 >
-                  <option value="">Sale & Donation</option>
-                  <option value="sale">Discounted Sale</option>
-                  <option value="donation">Donation Eligible</option>
+                  <option value="">All Offers</option>
+                  <option value="sale">Discounted</option>
+                  <option value="donation">Free / Donation</option>
                 </select>
               </div>
             </div>
 
-            <div className="grid-3" style={{ marginTop: "0.75rem" }}>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="w-alpha">α Proximity Weight ({filters.alpha})</label>
-                <input
-                  id="w-alpha"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={filters.alpha}
-                  onChange={(e) =>
-                    dispatch(setMarketplaceFilters({ alpha: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="w-beta">β Urgency Weight ({filters.beta})</label>
-                <input
-                  id="w-beta"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={filters.beta}
-                  onChange={(e) =>
-                    dispatch(setMarketplaceFilters({ beta: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="w-gamma">γ Compatibility Weight ({filters.gamma})</label>
-                <input
-                  id="w-gamma"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={filters.gamma}
-                  onChange={(e) =>
-                    dispatch(setMarketplaceFilters({ gamma: Number(e.target.value) }))
-                  }
-                />
-              </div>
+            <div className="row-gap" style={{ marginTop: "0.9rem" }}>
+              <span className="muted" style={{ fontSize: "0.84rem", fontWeight: 600 }}>
+                Sort by:
+              </span>
+              {SORT_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`btn btn-sm ${sortPreset === preset.id ? "btn-primary" : ""}`}
+                  onClick={() => handleSortChange(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </section>
 
           {loading ? (
-            <div className="card">Loading geofenced listings...</div>
+            <div className="card">Looking for food near you...</div>
           ) : listings.length === 0 ? (
             <EmptyState
               icon={MapPin}
-              title="No active surplus within this geofence"
-              description="Try expanding the Haversine radius to 3–5 km or clearing category filters."
+              title="No food available nearby right now"
+              description="Try increasing the distance slider or clearing your filters to see more listings."
             />
           ) : (
             <div className="grid-3">
@@ -286,11 +276,13 @@ export default function MarketplacePage() {
 
       {tab === "reservations" && (
         <section className="card">
-          <h3>Reservations & Collection Handover</h3>
+          <h3>My Pickups</h3>
           {!user ? (
-            <p className="muted">Sign in to view and confirm your pickup reservations.</p>
+            <p className="muted">Sign in to see and manage your reserved pickups.</p>
           ) : reservations.length === 0 ? (
-            <p className="muted">No reservations yet. Reserve a bundle from Nearby Surplus.</p>
+            <p className="muted">
+              You haven&apos;t reserved anything yet. Check Nearby Food to grab a bag!
+            </p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
               {reservations.map((res) => (
@@ -304,18 +296,17 @@ export default function MarketplacePage() {
                       <div className="row-gap">
                         <strong>{res.listing_title}</strong>
                         <StatusBadge value={res.status} />
-                        <span className="badge badge-yellow mono">CODE: {res.pickup_code}</span>
+                        <span className="badge badge-yellow mono">
+                          Pickup Code: {res.pickup_code}
+                        </span>
                       </div>
                       <div className="muted" style={{ fontSize: "0.84rem", marginTop: "0.25rem" }}>
-                        {res.quantity} {res.listing_unit} via <strong>{res.claim_route}</strong> ·
-                        Donor: {res.donor_name} · Recipient: {res.recipient_name}
+                        {res.quantity} {res.listing_unit} (
+                        {res.claim_route === "donation" ? "Free" : "Paid"}) · From:{" "}
+                        {res.donor_name} · For: {res.recipient_name}
                       </div>
                       <div style={{ fontSize: "0.84rem", marginTop: "0.25rem" }}>
-                        <strong>Unlocked Address:</strong> {res.pickup_address} (
-                        <span className="mono">
-                          {res.exact_latitude}, {res.exact_longitude}
-                        </span>
-                        )
+                        <strong>Pickup Address:</strong> {res.pickup_address}
                       </div>
                     </div>
 
@@ -329,13 +320,13 @@ export default function MarketplacePage() {
                               confirmReservationHandover({
                                 reservationId: res.id,
                                 packagingOk: true,
-                                handoverNotes: "Handover verified & packaging intact.",
+                                handoverNotes: "Picked up in good condition.",
                               })
                             );
                             loadData();
                           }}
                         >
-                          <CheckCircle2 size={14} /> Confirm Collection
+                          <CheckCircle2 size={14} /> Picked Up
                         </button>
                         <button
                           type="button"
@@ -345,13 +336,13 @@ export default function MarketplacePage() {
                               confirmReservationHandover({
                                 reservationId: res.id,
                                 packagingOk: false,
-                                handoverNotes: "Packaging compromised at pickup; paused for safety.",
+                                handoverNotes: "Packaging looked damaged; paused to keep everyone safe.",
                               })
                             );
                             loadData();
                           }}
                         >
-                          Flag Damaged
+                          Report Problem
                         </button>
                         <button
                           type="button"
@@ -360,7 +351,7 @@ export default function MarketplacePage() {
                             await dispatch(
                               cancelReservationOrder({
                                 reservationId: res.id,
-                                reason: "Recipient could not collect in time.",
+                                reason: "Could not make it in time.",
                               })
                             );
                             loadData();
@@ -380,11 +371,11 @@ export default function MarketplacePage() {
 
       {tab === "alerts" && (
         <section className="card">
-          <h3>Hyper-Local Geofenced Alerts</h3>
+          <h3>Nearby Food Notifications</h3>
           {!user ? (
-            <p className="muted">Sign in to inspect geofenced alerts routed to your account.</p>
+            <p className="muted">Sign in to see notifications about new food near you.</p>
           ) : alerts.length === 0 ? (
-            <p className="muted">No alerts recorded for this stakeholder role yet.</p>
+            <p className="muted">You&apos;re all caught up — no notifications yet.</p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
               {alerts.map((al) => (
@@ -401,11 +392,8 @@ export default function MarketplacePage() {
                   <div>
                     <div className="row-gap">
                       <StatusBadge value={al.delivery_status} />
-                      <span className="mono badge badge-info">
-                        Latency: {al.latency_seconds}s
-                      </span>
-                      <span className="mono muted" style={{ fontSize: "0.8rem" }}>
-                        {al.distance_km} km · S_ij={al.ranking_score}
+                      <span className="muted" style={{ fontSize: "0.8rem" }}>
+                        {al.distance_km} km away
                       </span>
                     </div>
                     <div style={{ marginTop: "0.3rem", fontWeight: 500 }}>{al.message}</div>
@@ -416,7 +404,7 @@ export default function MarketplacePage() {
                       className="btn btn-sm btn-primary"
                       onClick={() => dispatch(acknowledgeAlert(al.id))}
                     >
-                      Acknowledge
+                      Got it
                     </button>
                   )}
                 </div>

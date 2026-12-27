@@ -1,4 +1,5 @@
 import React from "react";
+import { formatStatus } from "../../utils/labels";
 
 const STATUS_STYLE = {
   active: "badge-green",
@@ -22,5 +23,5 @@ const STATUS_STYLE = {
 
 export default function StatusBadge({ value, label }) {
   const cls = STATUS_STYLE[value] || "badge-muted";
-  return <span className={`badge ${cls}`}>{label || String(value || "").replace(/_/g, " ")}</span>;
+  return <span className={`badge ${cls}`}>{label || formatStatus(value)}</span>;
 }

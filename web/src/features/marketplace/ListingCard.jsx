@@ -2,6 +2,7 @@ import React from "react";
 import { AlertTriangle, EyeOff, LockOpen, MapPin, ShieldCheck } from "lucide-react";
 import CountdownTimer from "../../components/common/CountdownTimer";
 import StatusBadge from "../../components/common/StatusBadge";
+import { formatMatchLabel } from "../../utils/labels";
 
 export default function ListingCard({ listing, onReserve, canReserve }) {
   const isYellow = listing.module_source === "yellow_tag";
@@ -49,7 +50,7 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
               {listing.distance_km !== null ? `${listing.distance_km} km away` : listing.neighborhood}
             </span>
             {listing.ranking_score !== null && (
-              <span className="mono badge badge-info">S_ij: {listing.ranking_score}</span>
+              <span className="badge badge-info">{formatMatchLabel(listing.ranking_score)}</span>
             )}
           </div>
           <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.3rem" }}>
@@ -105,7 +106,7 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
               </div>
             )}
             <div className="muted mono" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-              {listing.remaining_quantity} / {listing.total_quantity} {listing.unit} ({listing.unit_weight_kg} kg/unit)
+              {listing.remaining_quantity} of {listing.total_quantity} {listing.unit} left ({listing.unit_weight_kg} kg each)
             </div>
           </div>
 
@@ -115,7 +116,7 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
             disabled={!canReserve || listing.remaining_quantity <= 0}
             onClick={() => onReserve(listing)}
           >
-            {listing.remaining_quantity <= 0 ? "Fully Reserved" : "Reserve Pickup"}
+            {listing.remaining_quantity <= 0 ? "Sold Out" : "Reserve"}
           </button>
         </div>
       </div>

@@ -44,13 +44,13 @@ export default function BundleForm({ onPublish, disabled }) {
   return (
     <form className="card card-yellow" onSubmit={handleSubmit}>
       <div className="row-between" style={{ marginBottom: "0.75rem" }}>
-        <h3>Publish Yellow Tag Magic-Bag Bundle</h3>
-        <span className="badge badge-yellow">No per-SKU entry required</span>
+        <h3>Post a Surprise Bag Deal</h3>
+        <span className="badge badge-yellow">Quick 1-minute listing</span>
       </div>
 
       <div className="grid-2" style={{ gap: "0.75rem" }}>
         <div className="field">
-          <label htmlFor="yt-title">Bundle Title *</label>
+          <label htmlFor="yt-title">Deal Title *</label>
           <input
             id="yt-title"
             className="input"
@@ -61,24 +61,24 @@ export default function BundleForm({ onPublish, disabled }) {
           />
         </div>
         <div className="field">
-          <label htmlFor="yt-category">Food Category *</label>
+          <label htmlFor="yt-category">Food Type *</label>
           <select
             id="yt-category"
             className="select"
             value={form.category}
             onChange={(e) => setForm({ ...form, category: e.target.value })}
           >
-            <option value="bakery">Bakery & Pastries</option>
-            <option value="prepared_food">Prepared Food / Hotel Buffet</option>
+            <option value="bakery">Bakery</option>
+            <option value="prepared_food">Cooked Meals / Buffet</option>
             <option value="dairy">Dairy & Chilled</option>
-            <option value="produce">Fresh Produce</option>
-            <option value="mixed_bundle">Mixed Surplus Bundle</option>
+            <option value="produce">Fruits & Veggies</option>
+            <option value="mixed_bundle">Mixed Surprise Bag</option>
           </select>
         </div>
       </div>
 
       <div className="field">
-        <label htmlFor="yt-desc">Approximate Bundle Contents</label>
+        <label htmlFor="yt-desc">What&apos;s roughly inside?</label>
         <textarea
           id="yt-desc"
           className="textarea"
@@ -138,20 +138,20 @@ export default function BundleForm({ onPublish, disabled }) {
 
       <div className="grid-3">
         <div className="field">
-          <label htmlFor="yt-route">Redistribution Route</label>
+          <label htmlFor="yt-route">How to Share It</label>
           <select
             id="yt-route"
             className="select"
             value={form.route}
             onChange={(e) => setForm({ ...form, route: e.target.value })}
           >
-            <option value="sale_or_donation">Discounted Sale + Donation Eligible</option>
+            <option value="sale_or_donation">Discounted or Free for Charities</option>
             <option value="sale">Discounted Sale Only</option>
-            <option value="donation">Direct Donation Only</option>
+            <option value="donation">Free Donation Only</option>
           </select>
         </div>
         <div className="field">
-          <label htmlFor="yt-preval">Pre-Discount Value (₹)</label>
+          <label htmlFor="yt-preval">Regular Price (₹)</label>
           <input
             id="yt-preval"
             type="number"
@@ -162,7 +162,7 @@ export default function BundleForm({ onPublish, disabled }) {
           />
         </div>
         <div className="field">
-          <label htmlFor="yt-price">Yellow Tag Price (₹)</label>
+          <label htmlFor="yt-price">Deal Price (₹)</label>
           <input
             id="yt-price"
             type="number"
@@ -177,7 +177,7 @@ export default function BundleForm({ onPublish, disabled }) {
 
       <div className="grid-2" style={{ gap: "0.75rem" }}>
         <div className="field">
-          <label htmlFor="yt-allergens">Allergens Declaration</label>
+          <label htmlFor="yt-allergens">Allergy Info</label>
           <input
             id="yt-allergens"
             className="input"
@@ -187,11 +187,11 @@ export default function BundleForm({ onPublish, disabled }) {
           />
         </div>
         <div className="field">
-          <label htmlFor="yt-storage">Mandatory Storage & Handling Notes</label>
+          <label htmlFor="yt-storage">How to Store It *</label>
           <input
             id="yt-storage"
             className="input"
-            placeholder="Leave blank to test automatic safety pause..."
+            placeholder="e.g., Keep in the fridge and eat today"
             value={form.storage_notes}
             onChange={(e) => setForm({ ...form, storage_notes: e.target.value })}
           />
@@ -201,13 +201,13 @@ export default function BundleForm({ onPublish, disabled }) {
       <div className="banner banner-warn" style={{ fontSize: "0.82rem", marginBottom: "0.75rem" }}>
         <span>
           <ShieldAlert size={14} style={{ verticalAlign: "text-bottom" }} />{" "}
-          <strong>Safety Rule:</strong> Listings missing storage notes are auto-paused for review,
-          and collection deadlines cannot be extended after publishing.
+          <strong>Food Safety:</strong> Deals without storage instructions are held for a
+          quick check, and pickup times can&apos;t be pushed later once posted.
         </span>
       </div>
 
       <button type="submit" className="btn btn-yellow" disabled={disabled}>
-        <PlusCircle size={16} /> Publish Yellow Tag Bundle
+        <PlusCircle size={16} /> Post Deal
       </button>
     </form>
   );

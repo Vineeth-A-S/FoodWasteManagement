@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { demoLogin, fetchDemoAccounts } from "../features/auth/authSlice";
 import { fetchImpactMetrics } from "../features/marketplace/marketplaceSlice";
+import { formatRole } from "../utils/labels";
 
 export default function HomePage() {
   const dispatch = useDispatch();
@@ -37,33 +38,41 @@ export default function HomePage() {
         <div className="row-between" style={{ alignItems: "flex-start" }}>
           <div style={{ maxWidth: 680 }}>
             <span className="badge badge-yellow" style={{ marginBottom: "0.75rem" }}>
-              <MapPin size={12} /> 1–3 km Hyper-Local Redistribution Network
+              <MapPin size={12} /> Fresh food within 1–3 km of you
             </span>
             <h1 style={{ fontSize: "2.15rem", color: "#fff" }}>
-              Turning Short-Lived Surplus into Timely Neighborhood Recovery
+              Save Fresh Food Nearby Before It Goes to Waste
             </h1>
             <p style={{ fontSize: "1.02rem", marginBottom: "1.25rem" }}>
-              A unified platform joining organized retail ("Yellow Tag" bundles), household
-              Smart-Fridge OCR tracking with 48-hour reminders, and geofenced surplus
-              matching for both discounted sale and verified donation.
+              Pick up discounted surprise bags from local bakeries and eateries, track
+              groceries in your home fridge with helpful reminders, and share unopened
+              extras with neighbors or local charities.
             </p>
             <div className="row-gap">
               <Link to="/marketplace" className="btn btn-yellow">
-                Explore Surplus Marketplace <ArrowRight size={16} />
+                Browse Nearby Food <ArrowRight size={16} />
               </Link>
               <Link
                 to="/yellow-tag"
                 className="btn"
-                style={{ background: "rgba(255,255,255,0.14)", color: "#fff", borderColor: "rgba(255,255,255,0.35)" }}
+                style={{
+                  background: "rgba(255,255,255,0.14)",
+                  color: "#fff",
+                  borderColor: "rgba(255,255,255,0.35)",
+                }}
               >
-                Retailer Yellow Tag Console
+                Post Shop Deals
               </Link>
               <Link
                 to="/smart-fridge"
                 className="btn"
-                style={{ background: "rgba(255,255,255,0.14)", color: "#fff", borderColor: "rgba(255,255,255,0.35)" }}
+                style={{
+                  background: "rgba(255,255,255,0.14)",
+                  color: "#fff",
+                  borderColor: "rgba(255,255,255,0.35)",
+                }}
               >
-                Household Smart-Fridge
+                Open My Fridge
               </Link>
             </div>
           </div>
@@ -79,21 +88,23 @@ export default function HomePage() {
               }}
             >
               <div style={{ fontSize: "0.8rem", opacity: 0.85, marginBottom: "0.35rem" }}>
-                LIVE PILOT METRICS
+                COMMUNITY SO FAR
               </div>
               <div className="kpi-value" style={{ color: "#ffe169" }}>
                 {impact.confirmed_diversion_kg} kg
               </div>
               <div style={{ fontSize: "0.85rem", marginBottom: "0.7rem" }}>
-                Confirmed edible diversion (Sold + Donated)
+                Fresh food saved from the bin
               </div>
               <div className="row-between" style={{ fontSize: "0.82rem" }}>
-                <span>Value recovery:</span>
+                <span>Recovered by shops:</span>
                 <strong className="mono">{impact.value_recovery_percent}%</strong>
               </div>
               <div className="row-between" style={{ fontSize: "0.82rem", marginTop: "0.25rem" }}>
-                <span>Alert latency (median):</span>
-                <strong className="mono">{impact.alert_latency_median_s}s</strong>
+                <span>Shared or sold:</span>
+                <strong className="mono">
+                  {impact.listings_summary?.collected ?? 0} bags
+                </strong>
               </div>
             </div>
           )}
@@ -103,50 +114,49 @@ export default function HomePage() {
       <section className="grid-3" style={{ marginBottom: "1.5rem" }}>
         <div className="card">
           <div className="row-between" style={{ marginBottom: "0.6rem" }}>
-            <span className="badge badge-green">Module 1</span>
+            <span className="badge badge-green">Nearby Food</span>
             <ShoppingBag size={20} color="var(--primary)" />
           </div>
-          <h3>Surplus Marketplace & Household Waste</h3>
+          <h3>Find Discounted & Free Food</h3>
           <p className="muted">
-            Haversine geofencing (1–3 km) and multi-factor ranking{" "}
-            <span className="mono">S_ij = α(1-d/d_max) + β(1-τ/τ_max) + γC_ij</span>{" "}
-            match short-lived food across sale and donation routes while masking private
-            addresses until reservation.
+            See extra fresh food from shops and neighbors close to you, sorted by
+            distance and how soon it needs to be picked up. Exact pickup addresses stay
+            hidden until you reserve.
           </p>
           <Link to="/marketplace" className="btn btn-primary" style={{ marginTop: "0.5rem" }}>
-            Open Marketplace <ArrowRight size={15} />
+            Browse Food <ArrowRight size={15} />
           </Link>
         </div>
 
         <div className="card card-yellow">
           <div className="row-between" style={{ marginBottom: "0.6rem" }}>
-            <span className="badge badge-yellow">Module 2</span>
+            <span className="badge badge-yellow">Yellow Tag Deals</span>
             <Tag size={20} color="#9e6d00" />
           </div>
-          <h3>Yellow Tag Retailer Module</h3>
+          <h3>For Bakeries, Cafes & Shops</h3>
           <p className="muted">
-            Retailers, bakeries, hotels, and restaurants publish Magic-Bag bundles with
-            mandatory allergens and storage notes. Listings auto-close at collection
-            deadlines and block unsafe deadline extensions.
+            List unsold end-of-day surprise bags in under a minute with allergy and
+            storage notes. Pickups close automatically when time runs out to keep food
+            safe.
           </p>
           <Link to="/yellow-tag" className="btn btn-yellow" style={{ marginTop: "0.5rem" }}>
-            Open Retailer Console <ArrowRight size={15} />
+            List a Deal <ArrowRight size={15} />
           </Link>
         </div>
 
         <div className="card">
           <div className="row-between" style={{ marginBottom: "0.6rem" }}>
-            <span className="badge badge-info">Module 3</span>
+            <span className="badge badge-info">My Fridge</span>
             <Refrigerator size={20} color="var(--info)" />
           </div>
-          <h3>Household Smart-Fridge</h3>
+          <h3>Track Groceries at Home</h3>
           <p className="muted">
-            Receipt & label preprocessing (orientation, crop, contrast) + assistive OCR
-            drafts with human confirmation, shelf-life lookup, 48-hour expiry reminders,
-            and one-click household surplus donation.
+            Snap a grocery receipt or add items quickly. We remind you about 2 days
+            before they might go bad so you can eat them in time or share unopened
+            extras nearby.
           </p>
           <Link to="/smart-fridge" className="btn btn-primary" style={{ marginTop: "0.5rem" }}>
-            Open Smart-Fridge <ArrowRight size={15} />
+            Open My Fridge <ArrowRight size={15} />
           </Link>
         </div>
       </section>
@@ -156,16 +166,16 @@ export default function HomePage() {
           <div>
             <h3>
               <Users size={18} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Instant Stakeholder Switcher (Demo Pilot Accounts)
+              Try the App with a Sample Account
             </h3>
             <p className="muted" style={{ margin: 0 }}>
               {user
-                ? `Signed in as ${user.display_name} (${user.role}). Switch roles anytime to test end-to-end workflows.`
-                : "Select a stakeholder role below for one-click JWT sign-in and guided module launch."}
+                ? `Signed in as ${user.display_name} (${formatRole(user.role)}). Switch anytime to see another view.`
+                : "Pick an account below to explore right away — no password needed."}
             </p>
           </div>
           <Link to="/auth" className="btn btn-sm">
-            Custom Login / Register
+            Sign in / Create Account
           </Link>
         </div>
 
@@ -191,14 +201,14 @@ export default function HomePage() {
                 }}
               >
                 <div className="row-between" style={{ marginBottom: "0.35rem" }}>
-                  <span className="badge badge-green">{acc.role}</span>
+                  <span className="badge badge-green">{formatRole(acc.role)}</span>
                   {acc.verified && <ShieldCheck size={15} color="var(--success)" />}
                 </div>
                 <strong style={{ display: "block", marginBottom: "0.2rem" }}>
                   {acc.display_name}
                 </strong>
                 <div className="muted" style={{ fontSize: "0.8rem", marginBottom: "0.65rem" }}>
-                  {acc.neighborhood} · {acc.service_radius_km} km
+                  {acc.neighborhood} · Within {acc.service_radius_km} km
                 </div>
                 <button
                   type="button"
@@ -206,7 +216,8 @@ export default function HomePage() {
                   style={{ width: "100%" }}
                   onClick={() => handleQuickRole(acc.username, routeTarget)}
                 >
-                  <Sparkles size={13} /> {isActive ? "Active Session" : `Enter as ${acc.role}`}
+                  <Sparkles size={13} />{" "}
+                  {isActive ? "Currently Signed In" : `Continue as ${formatRole(acc.role)}`}
                 </button>
               </div>
             );
@@ -217,26 +228,26 @@ export default function HomePage() {
       <section className="grid-3" style={{ marginTop: "1.25rem" }}>
         <div className="card" style={{ boxShadow: "none" }}>
           <Bell size={18} color="var(--urgent)" />
-          <h4 style={{ marginTop: "0.4rem" }}>48-Hour Reminder Lead</h4>
+          <h4 style={{ marginTop: "0.4rem" }}>Helpful 2-Day Reminders</h4>
           <p className="muted" style={{ margin: 0 }}>
-            Smart-Fridge dates are assistive reminders rather than food-safety guarantees,
-            prompting users to consume, monitor, discard, or donate sealed surplus.
+            Fridge dates are friendly reminders — always check how food looks and smells
+            before eating or sharing it.
           </p>
         </div>
         <div className="card" style={{ boxShadow: "none" }}>
           <ShieldCheck size={18} color="var(--primary)" />
-          <h4 style={{ marginTop: "0.4rem" }}>Privacy & Immutable Events</h4>
+          <h4 style={{ marginTop: "0.4rem" }}>Your Privacy Comes First</h4>
           <p className="muted" style={{ margin: 0 }}>
-            Home & store coordinates stay masked until reservation. Every publish, reserve,
-            cancel, collection, or expiry creates an immutable audit event.
+            Home and shop addresses stay private until a pickup is actually reserved, so
+            everyone can share safely.
           </p>
         </div>
         <div className="card" style={{ boxShadow: "none" }}>
           <MapPin size={18} color="var(--info)" />
-          <h4 style={{ marginTop: "0.4rem" }}>Food-Waste Hierarchy</h4>
+          <h4 style={{ marginTop: "0.4rem" }}>Less Waste, More Sharing</h4>
           <p className="muted" style={{ margin: 0 }}>
-            Prevention first, then hyper-local discounted sale or donation—distinguishing
-            confirmed diversion from cancellation or spoilage.
+            Eat what you buy first, grab local deals next, and pass unopened extras to
+            neighbors or charities before they spoil.
           </p>
         </div>
       </section>

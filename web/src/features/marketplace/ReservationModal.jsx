@@ -22,7 +22,7 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Reserve surplus listing">
       <div className="modal-card">
         <div className="row-between" style={{ marginBottom: "0.75rem" }}>
-          <h3>Reserve Collection Window</h3>
+          <h3>Reserve for Pickup</h3>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close modal">
             <X size={16} />
           </button>
@@ -32,8 +32,8 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
           <strong>{listing.title}</strong> — {listing.donor_name}
         </p>
         <p className="muted" style={{ fontSize: "0.85rem" }}>
-          Exact pickup coordinates & door address will be unlocked immediately after
-          reservation, along with your 6-character pickup verification code.
+          Once you reserve, we&apos;ll show you the exact pickup address and a short pickup
+          code to share when you arrive.
         </p>
 
         <form onSubmit={handleSubmit}>
@@ -56,7 +56,7 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
             </div>
 
             <div className="field">
-              <label htmlFor="res-route">Redistribution Route</label>
+              <label htmlFor="res-route">How to Get It</label>
               <select
                 id="res-route"
                 className="select"
@@ -65,11 +65,11 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
               >
                 {listing.route !== "donation" && (
                   <option value="sale">
-                    Discounted Sale (₹{listing.sale_price} / {listing.unit})
+                    Discounted (₹{listing.sale_price} / {listing.unit})
                   </option>
                 )}
                 {listing.donation_eligible && (
-                  <option value="donation">Verified Donation (₹0)</option>
+                  <option value="donation">Free / Donation (₹0)</option>
                 )}
               </select>
             </div>
@@ -77,8 +77,8 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
 
           <div className="banner banner-info" style={{ fontSize: "0.84rem" }}>
             <span>
-              <strong>Safety & Cancellation Policy:</strong> If you cancel more than 15 minutes
-              before the deadline, your reserved quantity returns to the local pool automatically.
+              <strong>Plans changed?</strong> Cancel at least 15 minutes before pickup time
+              so someone else nearby can grab it instead.
             </span>
           </div>
 

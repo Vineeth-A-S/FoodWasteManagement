@@ -9,6 +9,7 @@ import {
   loginUser,
   registerUser,
 } from "./authSlice";
+import { formatRole } from "../../utils/labels";
 
 export default function AuthPage() {
   const dispatch = useDispatch();
@@ -51,21 +52,21 @@ export default function AuthPage() {
     <div className="grid-2">
       <div className="card">
         <div className="row-between" style={{ marginBottom: "1rem" }}>
-          <h2>{mode === "login" ? "Stakeholder Sign In" : "Register Stakeholder"}</h2>
+          <h2>{mode === "login" ? "Sign In" : "Create an Account"}</h2>
           <div className="row-gap">
             <button
               type="button"
               className={`btn btn-sm ${mode === "login" ? "btn-primary" : ""}`}
               onClick={() => setMode("login")}
             >
-              <KeyRound size={14} /> Login
+              <KeyRound size={14} /> Sign In
             </button>
             <button
               type="button"
               className={`btn btn-sm ${mode === "register" ? "btn-primary" : ""}`}
               onClick={() => setMode("register")}
             >
-              <UserPlus size={14} /> Register
+              <UserPlus size={14} /> Sign Up
             </button>
           </div>
         </div>
@@ -83,6 +84,7 @@ export default function AuthPage() {
               id="auth-username"
               className="input"
               required
+              placeholder="Enter your username"
               value={form.username}
               onChange={(e) => setForm({ ...form, username: e.target.value })}
             />
@@ -95,6 +97,7 @@ export default function AuthPage() {
               type="password"
               className="input"
               required
+              placeholder="Enter your password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
             />
@@ -103,32 +106,32 @@ export default function AuthPage() {
           {mode === "register" && (
             <>
               <div className="field">
-                <label htmlFor="auth-role">Stakeholder Role</label>
+                <label htmlFor="auth-role">How will you use HarvestLoop?</label>
                 <select
                   id="auth-role"
                   className="select"
                   value={form.role}
                   onChange={(e) => setForm({ ...form, role: e.target.value })}
                 >
-                  <option value="consumer">Consumer (Reserve Yellow Tag & Surplus)</option>
-                  <option value="retailer">Retailer / Bakery / Hotel (Yellow Tag)</option>
-                  <option value="household">Household (Smart-Fridge & Surplus)</option>
-                  <option value="ngo">NGO / Community Kitchen</option>
+                  <option value="consumer">Shopper — Find discounted & free food nearby</option>
+                  <option value="retailer">Local Shop / Bakery / Cafe — Post surplus deals</option>
+                  <option value="household">Home — Track my fridge & share extras</option>
+                  <option value="ngo">Charity / Community Kitchen — Collect donations</option>
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="auth-org">Organization / Display Name</label>
+                <label htmlFor="auth-org">Your Name or Shop Name</label>
                 <input
                   id="auth-org"
                   className="input"
-                  placeholder="e.g., Green Leaf Bakery or Home Name"
+                  placeholder="e.g., Green Leaf Bakery or Priya Sharma"
                   value={form.organization_name}
                   onChange={(e) => setForm({ ...form, organization_name: e.target.value })}
                 />
               </div>
               <div className="grid-2" style={{ gap: "0.75rem" }}>
                 <div className="field">
-                  <label htmlFor="auth-neighborhood">Neighborhood (Public)</label>
+                  <label htmlFor="auth-neighborhood">Area / Neighborhood</label>
                   <input
                     id="auth-neighborhood"
                     className="input"
@@ -137,7 +140,7 @@ export default function AuthPage() {
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="auth-radius">Service Radius (km)</label>
+                  <label htmlFor="auth-radius">How far to look (km)</label>
                   <input
                     id="auth-radius"
                     type="number"
@@ -153,7 +156,9 @@ export default function AuthPage() {
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="auth-address">Private Pickup Address (Masked until reservation)</label>
+                <label htmlFor="auth-address">
+                  Pickup Address (kept private until someone reserves)
+                </label>
                 <input
                   id="auth-address"
                   className="input"
@@ -166,16 +171,16 @@ export default function AuthPage() {
           )}
 
           <button type="submit" className="btn btn-primary" style={{ width: "100%" }} disabled={loading}>
-            {loading ? "Authenticating..." : mode === "login" ? "Sign In with JWT" : "Create Account"}
+            {loading ? "Signing in..." : mode === "login" ? "Sign In" : "Create Account"}
           </button>
         </form>
       </div>
 
       <div className="card">
-        <h3>Quick Demo Stakeholder Login</h3>
+        <h3>Try a Sample Account</h3>
         <p className="muted">
-          Use these pre-seeded Bengaluru pilot accounts (password <span className="mono">demo1234</span>)
-          to experience every stakeholder workflow.
+          Want to look around first? Tap any account below to jump straight in — no
+          sign-up needed.
         </p>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
@@ -193,11 +198,11 @@ export default function AuthPage() {
               <div>
                 <div className="row-gap">
                   <strong>{acc.display_name}</strong>
-                  <span className="badge badge-green">{acc.role}</span>
+                  <span className="badge badge-green">{formatRole(acc.role)}</span>
                   {acc.verified && <ShieldCheck size={14} color="var(--success)" />}
                 </div>
                 <div className="muted" style={{ fontSize: "0.82rem" }}>
-                  @{acc.username} · {acc.neighborhood} · Radius {acc.service_radius_km} km
+                  {acc.neighborhood} · Within {acc.service_radius_km} km
                 </div>
               </div>
               <button
@@ -208,7 +213,7 @@ export default function AuthPage() {
                   if (!res.error) navigate("/");
                 }}
               >
-                Use Role
+                Continue
               </button>
             </div>
           ))}

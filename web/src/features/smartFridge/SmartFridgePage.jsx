@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   BellRing,
+  CheckCheck,
   Download,
   Plus,
   Refrigerator,
@@ -12,6 +13,7 @@ import EmptyState from "../../components/common/EmptyState";
 import { demoLogin } from "../auth/authSlice";
 import FridgeItemCard from "./FridgeItemCard";
 import ReceiptScannerModal from "./ReceiptScannerModal";
+import { formatCategory, formatStorage } from "../../utils/labels";
 import {
   addFridgeItemManual,
   clearActiveDraft,
@@ -19,21 +21,32 @@ import {
   confirmOcrDraft,
   fetchFridgeAlerts,
   fetchFridgeItems,
+  fetchFridgeNotifications,
   fetchShelfLifeReference,
+  markAllFridgeNotificationsRead,
+  markFridgeNotificationRead,
   performFridgeAction,
   purgeFridgeRecords,
   scanReceiptOcr,
 } from "./smartFridgeSlice";
 
+const STATUS_FILTERS = [
+  { id: "", label: "All Items" },
+  { id: "monitoring", label: "Tracking" },
+  { id: "consumed", label: "Eaten" },
+  { id: "donated", label: "Shared Free" },
+  { id: "discarded", label: "Tossed" },
+];
+
 export default function SmartFridgePage() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
-  const { items, alerts, reference, activeDraft, scanning, error, toast } = useSelector(
-    (state) => state.smartFridge
-  );
+  const { items, notifications, reference, activeDraft, scanning, error, toast } =
+    useSelector((state) => state.smartFridge);
 
   const [showScanner, setShowScanner] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
   const [manualForm, setManualForm] = useState({
     name: "",
     category: "produce",
@@ -46,8 +59,9 @@ export default function SmartFridgePage() {
   const loadAll = () => {
     dispatch(fetchShelfLifeReference());
     if (user) {
-      dispatch(fetchFridgeItems());
+      dispatch(fetchFridgeItems(""));
       dispatch(fetchFridgeAlerts());
+      dispatch(fetchFridgeNotifications());
     }
   };
 
@@ -71,7 +85,7 @@ export default function SmartFridgePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `smart_fridge_export_${user?.username || "household"}.json`;
+    a.download = `my_fridge_${user?.username || "home"}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -88,16 +102,24 @@ export default function SmartFridgePage() {
     }
   };
 
+  const unreadNotifications = notifications.filter((n) => !n.is_read);
+  const filteredItems = statusFilter
+    ? items.filter((it) => it.status === statusFilter)
+    : items;
+
+  const monitoringCount = items.filter((it) => it.status === "monitoring").length;
+  const consumedCount = items.filter((it) => it.status === "consumed").length;
+
   return (
     <div>
       <div className="row-between" style={{ marginBottom: "1rem" }}>
         <div>
           <h1 className="row-gap">
-            <Refrigerator size={26} color="var(--info)" /> Household Smart-Fridge
+            <Refrigerator size={26} color="var(--info)" /> My Smart Fridge
           </h1>
           <p className="muted" style={{ margin: 0 }}>
-            Assistive receipt OCR, shelf-life reminder estimates, 48-hour lead alerts, and
-            one-click surplus donation with masked home address.
+            Scan grocery receipts, track what you eat or keep, and get a reminder whenever
+            an item has been in your fridge for more than 2 days.
           </p>
         </div>
 
@@ -108,28 +130,28 @@ export default function SmartFridgePage() {
               className="btn btn-primary"
               onClick={() => setShowScanner(true)}
             >
-              <ScanLine size={16} /> Scan Receipt / Label (OCR)
+              <ScanLine size={16} /> Scan a Receipt
             </button>
             <button
               type="button"
               className="btn"
               onClick={() => setShowManual((v) => !v)}
             >
-              <Plus size={16} /> Manual Add
+              <Plus size={16} /> Add Manually
             </button>
             <button type="button" className="btn btn-sm" onClick={handleExport}>
-              <Download size={14} /> Export Data
+              <Download size={14} /> Download My List
             </button>
             <button
               type="button"
               className="btn btn-danger btn-sm"
               onClick={() => {
-                if (window.confirm("Delete all your household Smart-Fridge and OCR records?")) {
+                if (window.confirm("Remove all items and scan history from your fridge?")) {
                   dispatch(purgeFridgeRecords());
                 }
               }}
             >
-              <Trash size={14} /> Delete Records
+              <Trash size={14} /> Clear My List
             </button>
           </div>
         ) : (
@@ -138,7 +160,7 @@ export default function SmartFridgePage() {
             className="btn btn-primary"
             onClick={() => dispatch(demoLogin("household_ananya"))}
           >
-            Sign in as Ananya Rao (Demo Household)
+            Try as Ananya Rao
           </button>
         )}
       </div>
@@ -169,55 +191,75 @@ export default function SmartFridgePage() {
         </div>
       )}
 
-      {user && alerts.length > 0 && (
-        <section className="banner banner-warn" style={{ flexDirection: "column", alignItems: "stretch" }}>
+      {user && unreadNotifications.length > 0 && (
+        <section
+          className="banner banner-warn"
+          style={{ flexDirection: "column", alignItems: "stretch" }}
+        >
           <div className="row-between">
             <strong className="row-gap">
               <BellRing size={18} color="var(--urgent)" />
-              48-Hour Expiry Reminder Alerts ({alerts.length} items need attention)
+              Reminders: {unreadNotifications.length}{" "}
+              {unreadNotifications.length === 1 ? "item has" : "items have"} been in your fridge
+              over 2 days
             </strong>
-            <span className="muted" style={{ fontSize: "0.8rem" }}>
-              Reminder only — not a food-safety guarantee
-            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => dispatch(markAllFridgeNotificationsRead())}
+            >
+              <CheckCheck size={14} /> Mark all read
+            </button>
           </div>
-          <div className="grid-2" style={{ gap: "0.6rem", marginTop: "0.5rem" }}>
-            {alerts.map((al) => (
+          <div className="grid-2" style={{ gap: "0.6rem", marginTop: "0.55rem" }}>
+            {unreadNotifications.map((notif) => (
               <div
-                key={al.id}
+                key={notif.id}
                 style={{
                   background: "#fff",
-                  padding: "0.65rem 0.8rem",
+                  padding: "0.7rem 0.85rem",
                   borderRadius: 10,
                   border: "1px solid #efd06b",
                 }}
               >
-                <div className="row-between">
-                  <strong>{al.name}</strong>
-                  <span className="mono badge badge-urgent">{al.hours_until_reminder}h left</span>
+                <div className="row-between" style={{ marginBottom: "0.25rem" }}>
+                  <strong>{notif.item_name}</strong>
+                  <span className="mono badge badge-urgent">
+                    {notif.days_in_fridge} days in fridge
+                  </span>
                 </div>
-                <div className="row-gap" style={{ marginTop: "0.45rem" }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => handleAction(al.id, "consume")}
-                  >
-                    Mark Consumed
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-yellow btn-sm"
-                    onClick={() =>
-                      handleAction(al.id, "offer-donation", { confirm_sealed_or_safe: true })
-                    }
-                  >
-                    Offer Donation
-                  </button>
+                <div className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.5rem" }}>
+                  {notif.message}
+                </div>
+                <div className="row-gap">
+                  {notif.item_status === "monitoring" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => handleAction(notif.fridge_item, "consume")}
+                      >
+                        Ate It
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-yellow btn-sm"
+                        onClick={() =>
+                          handleAction(notif.fridge_item, "offer-donation", {
+                            confirm_sealed_or_safe: true,
+                          })
+                        }
+                      >
+                        Share Free
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => handleAction(al.id, "continue-monitoring")}
+                    onClick={() => dispatch(markFridgeNotificationRead(notif.id))}
                   >
-                    Monitor
+                    Got it
                   </button>
                 </div>
               </div>
@@ -228,7 +270,7 @@ export default function SmartFridgePage() {
 
       {showManual && user && (
         <form className="card" style={{ marginBottom: "1.2rem" }} onSubmit={handleManualAdd}>
-          <h3>Manual Pantry / Fridge Entry (Fallback Path)</h3>
+          <h3>Add an Item to Your Fridge</h3>
           <div className="grid-4">
             <div className="field">
               <label htmlFor="m-name">Item Name</label>
@@ -242,7 +284,7 @@ export default function SmartFridgePage() {
               />
             </div>
             <div className="field">
-              <label htmlFor="m-qty">Quantity</label>
+              <label htmlFor="m-qty">How many?</label>
               <input
                 id="m-qty"
                 type="number"
@@ -254,7 +296,7 @@ export default function SmartFridgePage() {
               />
             </div>
             <div className="field">
-              <label htmlFor="m-loc">Storage</label>
+              <label htmlFor="m-loc">Stored in</label>
               <select
                 id="m-loc"
                 className="select"
@@ -263,13 +305,13 @@ export default function SmartFridgePage() {
                   setManualForm({ ...manualForm, storage_location: e.target.value })
                 }
               >
-                <option value="fridge">Refrigerator</option>
+                <option value="fridge">Fridge</option>
                 <option value="freezer">Freezer</option>
-                <option value="pantry">Dry Pantry</option>
+                <option value="pantry">Pantry</option>
               </select>
             </div>
             <div className="field">
-              <label htmlFor="m-date">Purchase Date</label>
+              <label htmlFor="m-date">Date Bought</label>
               <input
                 id="m-date"
                 type="date"
@@ -288,10 +330,10 @@ export default function SmartFridgePage() {
                 checked={manualForm.is_sealed}
                 onChange={(e) => setManualForm({ ...manualForm, is_sealed: e.target.checked })}
               />
-              Unopened / sealed packaging (eligible for hyper-local donation)
+              Unopened / still sealed (can be shared free with neighbors)
             </label>
             <button type="submit" className="btn btn-primary btn-sm">
-              Add with Shelf-Life Estimate
+              Add Item
             </button>
           </div>
         </form>
@@ -300,68 +342,92 @@ export default function SmartFridgePage() {
       {!user ? (
         <EmptyState
           icon={Refrigerator}
-          title="Sign in as a Household to Manage Your Smart-Fridge"
-          description="Scan grocery receipts, confirm OCR drafts, receive 48-hour reminders, and route sealed surplus to neighbors or NGOs."
+          title="Sign in to track your groceries"
+          description="Snap a receipt or add items from home to get reminders when food stays in your fridge over 2 days."
           action={
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => dispatch(demoLogin("household_ananya"))}
             >
-              Launch Demo Household (Ananya Rao)
+              Try Sample Home Account
             </button>
           }
         />
       ) : items.length === 0 ? (
         <EmptyState
           icon={ScanLine}
-          title="Your Smart-Fridge is Empty"
-          description="Upload a receipt photo, test a sample receipt, or add items manually to generate 48-hour expiry reminders."
+          title="Your fridge list is empty"
+          description="Scan a grocery receipt or add an item manually to start getting friendly reminders."
           action={
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => setShowScanner(true)}
             >
-              Scan First Receipt
+              Scan Your First Receipt
             </button>
           }
         />
       ) : (
-        <section className="grid-3" style={{ marginBottom: "1.5rem" }}>
-          {items.map((item) => (
-            <FridgeItemCard key={item.id} item={item} onAction={handleAction} />
-          ))}
-        </section>
+        <>
+          <div className="row-between" style={{ marginBottom: "0.9rem" }}>
+            <div className="row-gap">
+              {STATUS_FILTERS.map((sf) => (
+                <button
+                  key={sf.id || "all"}
+                  type="button"
+                  className={`btn btn-sm ${statusFilter === sf.id ? "btn-primary" : ""}`}
+                  onClick={() => setStatusFilter(sf.id)}
+                >
+                  {sf.label}
+                </button>
+              ))}
+            </div>
+            <div className="muted" style={{ fontSize: "0.85rem" }}>
+              <strong>{monitoringCount}</strong> tracking ·{" "}
+              <strong>{consumedCount}</strong> eaten
+            </div>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="card muted" style={{ marginBottom: "1.5rem" }}>
+              No items in this category yet.
+            </div>
+          ) : (
+            <section className="grid-3" style={{ marginBottom: "1.5rem" }}>
+              {filteredItems.map((item) => (
+                <FridgeItemCard key={item.id} item={item} onAction={handleAction} />
+              ))}
+            </section>
+          )}
+        </>
       )}
 
       {reference && (
         <section className="card" style={{ marginTop: "1rem" }}>
           <div className="row-between" style={{ marginBottom: "0.5rem" }}>
-            <h3>Shelf-Life Reference Table & OCR Target</h3>
-            <span className="badge badge-green">
-              Usable OCR: {reference.ocr_metrics.usable_rate_percent}% (Target ≥{" "}
-              {reference.ocr_metrics.target_percent}%)
+            <h3>How Long Common Foods Usually Last</h3>
+            <span className="muted" style={{ fontSize: "0.82rem" }}>
+              We send reminders after 2 days in your fridge
             </span>
           </div>
           <div style={{ overflowX: "auto" }}>
             <table className="clean-table">
               <thead>
                 <tr>
-                  <th>Keyword</th>
-                  <th>Normalized Item</th>
-                  <th>Category</th>
-                  <th>Default Storage</th>
-                  <th>Shelf-Life Reminder</th>
+                  <th>Food</th>
+                  <th>Type</th>
+                  <th>Best Stored In</th>
+                  <th>Usually Lasts</th>
                 </tr>
               </thead>
               <tbody>
-                {reference.shelf_life_table.slice(0, 10).map((row) => (
+                {reference.shelf_life_table.slice(0, 12).map((row) => (
                   <tr key={row.keyword}>
-                    <td className="mono">{row.keyword}</td>
-                    <td>{row.normalized_name}</td>
-                    <td>{row.category}</td>
-                    <td>{row.storage_location}</td>
+                    <td><strong>{row.normalized_name}</strong></td>
+                    <td>{formatCategory(row.category)}</td>
+                    <td>{formatStorage(row.storage_location)}</td>
                     <td className="mono">{row.shelf_life_days} days</td>
                   </tr>
                 ))}

@@ -111,7 +111,7 @@ const marketplaceSlice = createSlice({
       })
       .addCase(reserveSurplusListing.fulfilled, (state, action) => {
         state.reservations.unshift(action.payload);
-        state.toast = `Reserved! Pickup code: ${action.payload.pickup_code}. Exact address unlocked.`;
+        state.toast = `Reserved! Your pickup code is ${action.payload.pickup_code}. Address unlocked in My Pickups.`;
       })
       .addCase(reserveSurplusListing.rejected, (state, action) => {
         state.error = action.error.message;
@@ -125,16 +125,16 @@ const marketplaceSlice = createSlice({
         );
         state.toast =
           action.payload.status === "collected"
-            ? `Collection confirmed (${action.payload.confirmed_weight_kg} kg diverted)!`
-            : "Handover flagged damaged — listing paused for safety.";
+            ? `Thanks! ${action.payload.confirmed_weight_kg} kg of food saved.`
+            : "Thanks for reporting — we paused this listing to keep everyone safe.";
       })
       .addCase(cancelReservationOrder.fulfilled, (state, action) => {
         state.reservations = state.reservations.map((r) =>
           r.id === action.payload.id ? action.payload : r
         );
         state.toast = action.payload.returned_to_pool
-          ? "Reservation cancelled; quantity returned to matching pool."
-          : "Reservation cancelled (<15 min left; not returned to pool).";
+          ? "Pickup cancelled — made available to neighbors again."
+          : "Pickup cancelled (too close to pickup time to relist).";
       })
       .addCase(fetchImpactMetrics.fulfilled, (state, action) => {
         state.impact = action.payload;

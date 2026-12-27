@@ -1,10 +1,10 @@
-"""Models for Household Smart-Fridge inventory, OCR drafts, and 48-hour expiry reminders."""
+"""Models for Household Smart-Fridge inventory, OCR drafts, and >2-day fridge reminders."""
 from django.conf import settings
 from django.db import models
 
 
 class OCRDraft(models.Model):
-    """Stores assistive OCR extraction & user corrections before inventory confirmation."""
+    """Stores Tesseract OCR extraction & user corrections before saving to the fridge."""
 
     class Source(models.TextChoices):
         RECEIPT_UPLOAD = "receipt_upload", "Receipt Image Upload"
@@ -25,6 +25,8 @@ class OCRDraft(models.Model):
     source = models.CharField(
         max_length=24, choices=Source.choices, default=Source.RECEIPT_UPLOAD
     )
+    ocr_engine = models.CharField(max_length=32, default="tesseract")
+    purchase_date = models.DateField(null=True, blank=True)
     original_image = models.ImageField(upload_to="ocr_originals/", null=True, blank=True)
     preprocessed_image = models.ImageField(
         upload_to="ocr_previews/", null=True, blank=True
@@ -101,3 +103,44 @@ class FridgeItem(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.status})"
+
+
+class FridgeNotification(models.Model):
+    """Persistent reminder notifications sent when items stay in the fridge > 2 days."""
+
+    class NotificationType(models.TextChoices):
+        IN_FRIDGE_OVER_2_DAYS = "in_fridge_over_2_days", "In Fridge Over 2 Days"
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="fridge_notifications",
+    )
+    fridge_item = models.ForeignKey(
+        FridgeItem,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    notification_type = models.CharField(
+        max_length=32,
+        choices=NotificationType.choices,
+        default=NotificationType.IN_FRIDGE_OVER_2_DAYS,
+    )
+    title = models.CharField(max_length=160)
+    message = models.CharField(max_length=320)
+    days_in_fridge = models.IntegerField(default=3)
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["is_read", "-days_in_fridge", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fridge_item", "notification_type"],
+                name="unique_fridge_item_notification_type",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.fridge_item.name}: {self.days_in_fridge} days (read={self.is_read})"

@@ -1,17 +1,51 @@
-"""Tests for Household Smart-Fridge OCR pipeline, 48h reminders, and donation workflow."""
+"""Tests for Household Smart-Fridge Tesseract OCR pipeline, >2-day reminders, and status tracking."""
 from datetime import date, timedelta
 import io
+import tempfile
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
-from PIL import Image
+from django.test import TestCase, override_settings
+from PIL import Image, ImageDraw, ImageFont
 from rest_framework.test import APIClient
 
 from apps.marketplace.models import SurplusListing
-from apps.smart_fridge.models import FridgeItem
+from apps.smart_fridge.models import FridgeItem, FridgeNotification
+from apps.smart_fridge.services.ocr_pipeline import is_tesseract_available
 
 User = get_user_model()
+
+
+def _make_receipt_png(purchase_date: date) -> SimpleUploadedFile:
+    """Draw a synthetic grocery receipt image for real Tesseract OCR testing."""
+    img = Image.new("RGB", (900, 520), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/TTF/DejaVuSans.ttf", 28)
+    except Exception:
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+        except Exception:
+            font = ImageFont.load_default()
+
+    lines = [
+        "GREEN VALLEY GROCERS",
+        f"DATE: {purchase_date.strftime('%Y-%m-%d')}",
+        "1. Fresh Milk 1L x2 Rs 110",
+        "2. Organic Spinach x1 Rs 40",
+        "3. Sandwich Bread x1 Rs 55",
+        "4. Paneer 250g x2 Rs 190",
+        "TOTAL Rs 395",
+    ]
+    y = 40
+    for line in lines:
+        draw.text((50, y), line, fill=(0, 0, 0), font=font)
+        y += 62
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return SimpleUploadedFile("grocery_receipt.png", buf.read(), content_type="image/png")
 
 
 class SmartFridgeTests(TestCase):
@@ -28,49 +62,84 @@ class SmartFridgeTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.household)
 
-    def test_ocr_image_preprocessing_and_confirmation_and_donation(self):
-        img = Image.new("RGB", (200, 120), color=(240, 240, 235))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        buf.seek(0)
-        upload = SimpleUploadedFile("grocery_receipt.png", buf.read(), content_type="image/png")
+    def test_real_tesseract_ocr_extracts_items_qty_date_and_triggers_2day_reminder(self):
+        self.assertTrue(is_tesseract_available(), "Tesseract binary + pytesseract should be installed.")
+        purchase_dt = date.today() - timedelta(days=4)
 
-        scan_resp = self.client.post(
-            "/api/smart-fridge/ocr-drafts/scan/",
-            {"image": upload},
-            format="multipart",
-        )
-        self.assertEqual(scan_resp.status_code, 201)
-        draft_id = scan_resp.data["id"]
-        self.assertGreaterEqual(len(scan_resp.data["extracted_items"]), 3)
-        self.assertTrue(scan_resp.data["preprocessed_image"])
+        with tempfile.TemporaryDirectory() as media_dir:
+            with override_settings(MEDIA_ROOT=media_dir):
+                upload = _make_receipt_png(purchase_dt)
+                scan_resp = self.client.post(
+                    "/api/smart-fridge/ocr-drafts/scan/",
+                    {"image": upload},
+                    format="multipart",
+                )
+                self.assertEqual(scan_resp.status_code, 201)
+                self.assertEqual(scan_resp.data["ocr_engine"], "tesseract")
+                self.assertEqual(scan_resp.data["purchase_date"], purchase_dt.isoformat())
+                self.assertTrue(scan_resp.data["preprocessed_image"])
+                self.assertGreaterEqual(len(scan_resp.data["extracted_items"]), 3)
 
-        confirm_resp = self.client.post(
-            f"/api/smart-fridge/ocr-drafts/{draft_id}/confirm/",
-            {"items": scan_resp.data["extracted_items"]},
-            format="json",
-        )
-        self.assertEqual(confirm_resp.status_code, 201)
-        first_item_id = confirm_resp.data["created_items"][0]["id"]
+                draft_id = scan_resp.data["id"]
+                confirm_resp = self.client.post(
+                    f"/api/smart-fridge/ocr-drafts/{draft_id}/confirm/",
+                    {"items": scan_resp.data["extracted_items"]},
+                    format="json",
+                )
+                self.assertEqual(confirm_resp.status_code, 201)
+                created = confirm_resp.data["created_items"]
+                self.assertGreaterEqual(len(created), 3)
+                self.assertEqual(created[0]["purchase_date"], purchase_dt.isoformat())
+                self.assertEqual(created[0]["days_in_fridge"], 4)
+                self.assertTrue(created[0]["over_two_days"])
 
-        # Offer sealed item for donation -> creates masked household_surplus listing
-        donate_resp = self.client.post(
-            f"/api/smart-fridge/items/{first_item_id}/offer-donation/",
-            {"storage_notes": "Kept sealed at 4 C"},
-            format="json",
-        )
-        self.assertEqual(donate_resp.status_code, 201)
-        listing = SurplusListing.objects.get(pk=donate_resp.data["listing_id"])
-        self.assertEqual(listing.module_source, SurplusListing.ModuleSource.HOUSEHOLD)
-        self.assertEqual(listing.route, SurplusListing.Route.DONATION)
+                # Persistent notifications created for items > 2 days in fridge
+                notif_resp = self.client.get("/api/smart-fridge/notifications/")
+                self.assertEqual(notif_resp.status_code, 200)
+                self.assertEqual(len(notif_resp.data), len(created))
+                self.assertFalse(notif_resp.data[0]["is_read"])
 
-        # Verify 48h alert endpoint works for near-expiry item
-        FridgeItem.objects.filter(pk=confirm_resp.data["created_items"][1]["id"]).update(
-            purchase_date=date.today() - timedelta(days=4),
-        )
-        alerts_resp = self.client.get("/api/smart-fridge/items/alerts/")
-        self.assertEqual(alerts_resp.status_code, 200)
+                # Marking item consumed updates status & marks its notification read
+                first_id = created[0]["id"]
+                consume_resp = self.client.post(f"/api/smart-fridge/items/{first_id}/consume/")
+                self.assertEqual(consume_resp.status_code, 200)
+                self.assertEqual(consume_resp.data["status"], FridgeItem.Status.CONSUMED)
+                self.assertFalse(
+                    FridgeNotification.objects.get(fridge_item_id=first_id).is_read is False
+                )
 
-        # Verify export governance endpoint
-        export_resp = self.client.get("/api/smart-fridge/items/export/")
-        self.assertEqual(export_resp.status_code, 200)
+                # Offer another sealed item for donation -> creates masked household_surplus listing
+                second_id = created[1]["id"]
+                donate_resp = self.client.post(
+                    f"/api/smart-fridge/items/{second_id}/offer-donation/",
+                    {"storage_notes": "Kept sealed at 4 C"},
+                    format="json",
+                )
+                self.assertEqual(donate_resp.status_code, 201)
+                listing = SurplusListing.objects.get(pk=donate_resp.data["listing_id"])
+                self.assertEqual(listing.module_source, SurplusListing.ModuleSource.HOUSEHOLD)
+                self.assertEqual(listing.route, SurplusListing.Route.DONATION)
+
+                # Fresh item bought today should NOT generate >2-day notification
+                fresh_resp = self.client.post(
+                    "/api/smart-fridge/items/",
+                    {
+                        "name": "Fresh Apples",
+                        "quantity": 4,
+                        "storage_location": "fridge",
+                        "purchase_date": date.today().isoformat(),
+                        "is_sealed": True,
+                    },
+                    format="json",
+                )
+                self.assertEqual(fresh_resp.status_code, 201)
+                self.assertEqual(fresh_resp.data["days_in_fridge"], 0)
+                self.assertFalse(fresh_resp.data["over_two_days"])
+                self.assertFalse(
+                    FridgeNotification.objects.filter(fridge_item_id=fresh_resp.data["id"]).exists()
+                )
+
+                # Export includes notifications
+                export_resp = self.client.get("/api/smart-fridge/items/export/")
+                self.assertEqual(export_resp.status_code, 200)
+                self.assertIn("notifications", export_resp.json())

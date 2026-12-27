@@ -52,27 +52,27 @@ export default function YellowTagPage() {
 
   return (
     <div>
-      <div className="row-between" style={{ marginBottom: "1rem" }}>
-        <div>
-          <h1 className="row-gap">
-            <Tag size={26} color="#b57d00" /> Yellow Tag Retailer Module
-          </h1>
-          <p className="muted" style={{ margin: 0 }}>
-            For bakeries, hotels, restaurants, and grocers to publish closing-hour bundles
-            with integrated sale & NGO donation eligibility.
-          </p>
-        </div>
+        <div className="row-between" style={{ marginBottom: "1rem" }}>
+          <div>
+            <h1 className="row-gap">
+              <Tag size={26} color="#b57d00" /> Yellow Tag Shop Deals
+            </h1>
+            <p className="muted" style={{ margin: 0 }}>
+              Local bakeries, cafes, restaurants, and grocers list end-of-day surprise bags
+              for discounted sale or free donation.
+            </p>
+          </div>
 
-        {!isRetailer && (
-          <button
-            type="button"
-            className="btn btn-yellow"
-            onClick={() => dispatch(demoLogin("bakery_yellowtag"))}
-          >
-            Switch to Artisan Crust Bakery (Demo Retailer)
-          </button>
-        )}
-      </div>
+          {!isRetailer && (
+            <button
+              type="button"
+              className="btn btn-yellow"
+              onClick={() => dispatch(demoLogin("bakery_yellowtag"))}
+            >
+              Try as Artisan Crust Bakery
+            </button>
+          )}
+        </div>
 
       {toast && (
         <div className="banner banner-success">
@@ -107,15 +107,15 @@ export default function YellowTagPage() {
       ) : (
         <div className="banner banner-info">
           <span>
-            Viewing active Yellow Tag bundles. Sign in with a <strong>retailer</strong> account
-            to publish bundles, pause listings, or confirm incoming pickups.
+            Browsing current shop deals. Sign in as a <strong>local shop</strong> to post
+            surprise bags, pause deals, or confirm customer pickups.
           </span>
         </div>
       )}
 
       {isRetailer && reservations.length > 0 && (
         <section className="card" style={{ marginBottom: "1.4rem" }}>
-          <h3>Incoming Bundle Pickups (Confirm Collection)</h3>
+          <h3>Upcoming Pickups</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
             {reservations.map((res) => (
               <div
@@ -135,8 +135,8 @@ export default function YellowTagPage() {
                     <span className="badge badge-yellow mono">CODE: {res.pickup_code}</span>
                   </div>
                   <div className="muted" style={{ fontSize: "0.84rem" }}>
-                    Recipient: {res.recipient_name} · {res.quantity} {res.listing_unit} via{" "}
-                    {res.claim_route}
+                    For: {res.recipient_name} · {res.quantity} {res.listing_unit} (
+                    {res.claim_route === "donation" ? "Free" : "Paid"})
                   </div>
                 </div>
                 {res.status === "confirmed" && (
@@ -148,13 +148,13 @@ export default function YellowTagPage() {
                         confirmReservationHandover({
                           reservationId: res.id,
                           packagingOk: true,
-                          handoverNotes: "Confirmed by retailer at counter.",
+                          handoverNotes: "Confirmed by shop at pickup.",
                         })
                       );
                       reload();
                     }}
                   >
-                    <CheckCircle2 size={14} /> Confirm Collection
+                    <CheckCircle2 size={14} /> Mark Picked Up
                   </button>
                 )}
               </div>
@@ -164,7 +164,7 @@ export default function YellowTagPage() {
       )}
 
       <section>
-        <h3 style={{ marginBottom: "0.75rem" }}>All Yellow Tag Retailer Bundles</h3>
+        <h3 style={{ marginBottom: "0.75rem" }}>All Shop Deals</h3>
         <div className="grid-2">
           {bundles.map((b) => {
             const canManage = user && (b.donor === user.id || user.role === "admin");
@@ -185,19 +185,19 @@ export default function YellowTagPage() {
                 </div>
                 <div style={{ fontSize: "0.84rem", marginBottom: "0.55rem" }}>
                   <strong>Price:</strong> ₹{b.sale_price}{" "}
-                  <span className="muted">(Pre-discount ₹{b.pre_discount_value})</span> ·{" "}
-                  <strong>Donation eligible:</strong> {b.donation_eligible ? "Yes" : "No"}
+                  <span className="muted">(Usually ₹{b.pre_discount_value})</span> ·{" "}
+                  <strong>Free for charities:</strong> {b.donation_eligible ? "Yes" : "No"}
                 </div>
                 <div className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.75rem" }}>
                   <div>
-                    <strong>Allergens:</strong> {b.allergens || "None declared"}
+                    <strong>Allergens:</strong> {b.allergens || "None listed"}
                   </div>
                   <div>
                     <strong>Storage:</strong> {b.storage_notes || "Missing!"}
                   </div>
                   {b.pause_reason && (
                     <div style={{ color: "var(--urgent)" }}>
-                      <strong>Pause Reason:</strong> {b.pause_reason}
+                      <strong>On hold because:</strong> {b.pause_reason}
                     </div>
                   )}
                 </div>
@@ -212,12 +212,12 @@ export default function YellowTagPage() {
                           dispatch(
                             pauseYellowTagBundle({
                               listingId: b.id,
-                              reason: "Paused by retailer for safety inspection.",
+                              reason: "Paused by shop to double-check quality.",
                             })
                           )
                         }
                       >
-                        <PauseCircle size={14} /> Pause Alerts
+                        <PauseCircle size={14} /> Pause Deal
                       </button>
                     )}
                     {b.platform_status === "paused" && (
@@ -226,13 +226,13 @@ export default function YellowTagPage() {
                         className="btn btn-primary btn-sm"
                         onClick={() => dispatch(resumeYellowTagBundle(b.id))}
                       >
-                        <PlayCircle size={14} /> Verify & Resume
+                        <PlayCircle size={14} /> Make Available Again
                       </button>
                     )}
                     <button
                       type="button"
                       className="btn btn-sm"
-                      title="Safety check: attempts to extend deadline +4h (server blocks unsafe extension)"
+                      title="For food safety, pickup deadlines cannot be pushed later after posting"
                       onClick={() => {
                         const extended = new Date(
                           new Date(b.collection_deadline).getTime() + 4 * 3600 * 1000
@@ -245,7 +245,7 @@ export default function YellowTagPage() {
                         );
                       }}
                     >
-                      <Lock size={14} /> <Clock size={14} /> Test Deadline Lock
+                      <Lock size={14} /> <Clock size={14} /> Pickup Time Locked
                     </button>
                   </div>
                 )}

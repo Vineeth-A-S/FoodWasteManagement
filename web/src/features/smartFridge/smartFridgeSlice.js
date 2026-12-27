@@ -1,13 +1,42 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { apiRequest } from "../../services/apiClient";
 
-export const fetchFridgeItems = createAsyncThunk("smartFridge/fetchItems", async () => {
-  return await apiRequest("/smart-fridge/items/");
-});
+export const fetchFridgeItems = createAsyncThunk(
+  "smartFridge/fetchItems",
+  async (statusFilter = "") => {
+    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+    return await apiRequest(`/smart-fridge/items/${query}`);
+  }
+);
 
 export const fetchFridgeAlerts = createAsyncThunk("smartFridge/fetchAlerts", async () => {
   return await apiRequest("/smart-fridge/items/alerts/");
 });
+
+export const fetchFridgeNotifications = createAsyncThunk(
+  "smartFridge/fetchNotifications",
+  async () => {
+    return await apiRequest("/smart-fridge/notifications/");
+  }
+);
+
+export const markFridgeNotificationRead = createAsyncThunk(
+  "smartFridge/markNotificationRead",
+  async (notificationId) => {
+    return await apiRequest(`/smart-fridge/notifications/${notificationId}/read/`, {
+      method: "POST",
+    });
+  }
+);
+
+export const markAllFridgeNotificationsRead = createAsyncThunk(
+  "smartFridge/markAllNotificationsRead",
+  async () => {
+    return await apiRequest("/smart-fridge/notifications/read-all/", {
+      method: "POST",
+    });
+  }
+);
 
 export const fetchShelfLifeReference = createAsyncThunk(
   "smartFridge/fetchReference",
@@ -79,6 +108,7 @@ const smartFridgeSlice = createSlice({
   initialState: {
     items: [],
     alerts: [],
+    notifications: [],
     reference: null,
     activeDraft: null,
     loading: false,
@@ -111,6 +141,20 @@ const smartFridgeSlice = createSlice({
       .addCase(fetchFridgeAlerts.fulfilled, (state, action) => {
         state.alerts = action.payload;
       })
+      .addCase(fetchFridgeNotifications.fulfilled, (state, action) => {
+        state.notifications = action.payload;
+      })
+      .addCase(markFridgeNotificationRead.fulfilled, (state, action) => {
+        state.notifications = state.notifications.map((n) =>
+          n.id === action.payload.id ? action.payload : n
+        );
+      })
+      .addCase(markAllFridgeNotificationsRead.fulfilled, (state) => {
+        state.notifications = state.notifications.map((n) => ({
+          ...n,
+          is_read: true,
+        }));
+      })
       .addCase(fetchShelfLifeReference.fulfilled, (state, action) => {
         state.reference = action.payload;
       })
@@ -129,11 +173,17 @@ const smartFridgeSlice = createSlice({
       .addCase(confirmOcrDraft.fulfilled, (state, action) => {
         state.activeDraft = null;
         state.items = [...action.payload.created_items, ...state.items];
-        state.toast = `Confirmed ${action.payload.created_items.length} items with 48h reminder schedules.`;
+        state.toast = `Saved ${action.payload.created_items.length} items to your fridge with purchase dates & reminders.`;
+      })
+      .addCase(confirmOcrDraft.rejected, (state, action) => {
+        state.error = action.error.message;
       })
       .addCase(addFridgeItemManual.fulfilled, (state, action) => {
         state.items.unshift(action.payload);
-        state.toast = `Added "${action.payload.name}" to Smart-Fridge.`;
+        state.toast = `Added "${action.payload.name}" to your fridge.`;
+      })
+      .addCase(addFridgeItemManual.rejected, (state, action) => {
+        state.error = action.error.message;
       })
       .addCase(performFridgeAction.fulfilled, (state, action) => {
         const updated = action.payload.item || action.payload;
@@ -141,6 +191,11 @@ const smartFridgeSlice = createSlice({
         state.alerts = state.alerts.filter(
           (a) => !(a.id === updated.id && updated.status !== "monitoring")
         );
+        if (updated.status !== "monitoring") {
+          state.notifications = state.notifications.map((n) =>
+            n.fridge_item === updated.id ? { ...n, is_read: true, item_status: updated.status } : n
+          );
+        }
         state.toast =
           action.payload.message || `Updated "${updated.name}" (${updated.status}).`;
       })
@@ -150,8 +205,9 @@ const smartFridgeSlice = createSlice({
       .addCase(purgeFridgeRecords.fulfilled, (state) => {
         state.items = [];
         state.alerts = [];
+        state.notifications = [];
         state.activeDraft = null;
-        state.toast = "All personal Smart-Fridge & OCR records deleted.";
+        state.toast = "All your fridge items and scan history have been cleared.";
       });
   },
 });

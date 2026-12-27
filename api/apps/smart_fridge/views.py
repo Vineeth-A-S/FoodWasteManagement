@@ -1,6 +1,7 @@
-"""REST views for Household Smart-Fridge OCR scanning, 48h reminders, actions, and data export."""
+"""REST views for Household Smart-Fridge Tesseract OCR, >2-day reminders, and data governance."""
 from datetime import date, datetime, timedelta
 
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -11,9 +12,22 @@ from rest_framework.views import APIView
 
 from apps.marketplace.models import SurplusListing
 from apps.marketplace.services.lifecycle import create_listing_with_audit
-from apps.smart_fridge.models import FridgeItem, OCRDraft
-from apps.smart_fridge.serializers import FridgeItemSerializer, OCRDraftSerializer
-from apps.smart_fridge.services.ocr_pipeline import SAMPLE_RECEIPTS, run_ocr_pipeline
+from apps.smart_fridge.models import FridgeItem, FridgeNotification, OCRDraft
+from apps.smart_fridge.serializers import (
+    FridgeItemSerializer,
+    FridgeNotificationSerializer,
+    OCRDraftSerializer,
+)
+from apps.smart_fridge.services.notifications import (
+    REMINDER_DAYS_THRESHOLD,
+    resolve_notifications_for_item,
+    sync_fridge_notifications,
+)
+from apps.smart_fridge.services.ocr_pipeline import (
+    SAMPLE_RECEIPTS,
+    is_tesseract_available,
+    run_ocr_pipeline,
+)
 from apps.smart_fridge.services.shelf_life import (
     SHELF_LIFE_TABLE,
     compute_reminder_dates,
@@ -22,7 +36,7 @@ from apps.smart_fridge.services.shelf_life import (
 
 
 class OCRDraftViewSet(viewsets.ModelViewSet):
-    """Upload receipt/label images or text, inspect preprocessing, and confirm items into Smart-Fridge."""
+    """Upload receipt/label images or text, run Tesseract OCR, and confirm items into Smart-Fridge."""
 
     serializer_class = OCRDraftSerializer
     permission_classes = (permissions.IsAuthenticated,)
@@ -37,6 +51,7 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
         raw_text = request.data.get("raw_text", "")
         sample_key = request.data.get("sample_key", "")
         source = request.data.get("source", OCRDraft.Source.RECEIPT_UPLOAD)
+        auto_save = str(request.data.get("auto_save", "")).lower() in ("true", "1", "yes")
 
         if not uploaded_file and not raw_text and not sample_key:
             return Response(
@@ -50,6 +65,8 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
         draft = OCRDraft.objects.create(
             owner=request.user,
             source=source,
+            ocr_engine=result["ocr_engine"],
+            purchase_date=result["purchase_date"],
             original_image=uploaded_file,
             preprocessing_steps=result["preprocessing_steps"],
             raw_text=result["raw_text"],
@@ -66,34 +83,30 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
                 result["preprocessed_file"].name, result["preprocessed_file"], save=True
             )
 
+        # Optional direct save into fridge DB when requested by automated clients
+        if auto_save and result["extracted_items"]:
+            created_items = self._save_items_from_draft(
+                request.user, draft, result["extracted_items"]
+            )
+            sync_fridge_notifications(request.user)
+            return Response(
+                {
+                    **OCRDraftSerializer(draft, context={"request": request}).data,
+                    "created_items": FridgeItemSerializer(created_items, many=True).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
         return Response(
             OCRDraftSerializer(draft, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
 
-    @action(detail=True, methods=["post"])
-    def confirm(self, request, pk=None):
-        draft = self.get_object()
-        if draft.status == OCRDraft.Status.CONFIRMED:
-            return Response(
-                {"detail": "This OCR draft has already been confirmed."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        submitted_items = request.data.get("items")
-        if not isinstance(submitted_items, list) or not submitted_items:
-            submitted_items = draft.extracted_items
-
-        if not submitted_items:
-            return Response(
-                {"detail": "No items supplied to confirm into Smart-Fridge."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Count corrections compared to original OCR extraction for Table 2 usability tracking
+    def _save_items_from_draft(self, user, draft: OCRDraft, submitted_items: list[dict]) -> list[FridgeItem]:
         orig_names = [i.get("name", "").lower() for i in draft.extracted_items]
         corrections = 0
         created_items = []
+        default_purchase_date = draft.purchase_date or date.today()
 
         for idx, item in enumerate(submitted_items):
             name = str(item.get("name", "")).strip()
@@ -104,23 +117,37 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
 
             norm = normalize_item(name, explicit_category=item.get("category", ""))
             storage = item.get("storage_location") or norm["storage_location"]
-            shelf_days = int(item.get("shelf_life_days") or norm["shelf_life_days"])
-            p_date_str = item.get("purchase_date") or date.today().isoformat()
             try:
-                p_date = datetime.strptime(p_date_str, "%Y-%m-%d").date()
+                shelf_days = max(1, int(item.get("shelf_life_days") or norm["shelf_life_days"]))
+            except (TypeError, ValueError):
+                shelf_days = norm["shelf_life_days"]
+
+            try:
+                qty = max(0.1, float(item.get("quantity") or 1))
+            except (TypeError, ValueError):
+                qty = 1.0
+
+            try:
+                weight_kg = max(0.05, float(item.get("weight_kg") or norm["default_weight_kg"]))
+            except (TypeError, ValueError):
+                weight_kg = norm["default_weight_kg"]
+
+            p_date_str = item.get("purchase_date") or default_purchase_date.isoformat()
+            try:
+                p_date = datetime.strptime(str(p_date_str)[:10], "%Y-%m-%d").date()
             except ValueError:
-                p_date = date.today()
+                p_date = default_purchase_date
 
             reminder_dt, alert_dt = compute_reminder_dates(p_date, shelf_days, storage)
             fridge_item = FridgeItem.objects.create(
-                owner=request.user,
+                owner=user,
                 ocr_draft=draft,
                 name=name,
                 normalized_name=norm["normalized_name"],
                 category=item.get("category") or norm["category"],
-                quantity=float(item.get("quantity") or 1),
+                quantity=qty,
                 unit=item.get("unit") or norm["default_unit"],
-                weight_kg=float(item.get("weight_kg") or norm["default_weight_kg"]),
+                weight_kg=weight_kg,
                 storage_location=storage,
                 is_sealed=bool(item.get("is_sealed", True)),
                 purchase_date=p_date,
@@ -135,6 +162,30 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
         draft.status = OCRDraft.Status.CONFIRMED
         draft.confirmed_at = timezone.now()
         draft.save()
+        return created_items
+
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        draft = self.get_object()
+        if draft.status == OCRDraft.Status.CONFIRMED:
+            return Response(
+                {"detail": "This receipt scan has already been saved to your fridge."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        submitted_items = request.data.get("items")
+        if not isinstance(submitted_items, list) or not submitted_items:
+            submitted_items = draft.extracted_items
+
+        if not submitted_items:
+            return Response(
+                {"detail": "No items supplied to save into your fridge."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        created_items = self._save_items_from_draft(request.user, draft, submitted_items)
+        # Immediately generate notifications for any receipt items bought > 2 days ago
+        sync_fridge_notifications(request.user)
 
         return Response(
             {
@@ -146,12 +197,13 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
 
 
 class FridgeItemViewSet(viewsets.ModelViewSet):
-    """Manage household Smart-Fridge items, 48h reminder alerts, and disposal/donation actions."""
+    """Manage household Smart-Fridge items, >2-day reminders, status tracking, and donation actions."""
 
     serializer_class = FridgeItemSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
     def get_queryset(self):
+        sync_fridge_notifications(self.request.user)
         qs = FridgeItem.objects.filter(owner=self.request.user)
         status_filter = self.request.query_params.get("status")
         if status_filter:
@@ -164,7 +216,10 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
         norm = normalize_item(name, explicit_category=data.get("category", ""))
         storage = data.get("storage_location") or norm["storage_location"]
         p_date = data.get("purchase_date") or date.today()
-        shelf_days = int(self.request.data.get("shelf_life_days") or norm["shelf_life_days"])
+        try:
+            shelf_days = max(1, int(self.request.data.get("shelf_life_days") or norm["shelf_life_days"]))
+        except (TypeError, ValueError):
+            shelf_days = norm["shelf_life_days"]
         reminder_dt, alert_dt = compute_reminder_dates(p_date, shelf_days, storage)
 
         serializer.save(
@@ -177,16 +232,25 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
             estimated_reminder_date=reminder_dt,
             alert_trigger_at=alert_dt,
         )
+        sync_fridge_notifications(self.request.user)
 
     @action(detail=False, methods=["get"])
     def alerts(self, request):
-        """Return monitoring items whose 48-hour lead alert window is active."""
+        """
+        Return monitoring items that have been in the fridge > 2 days OR are within
+        their 48-hour expiry reminder window.
+        """
+        sync_fridge_notifications(request.user)
         now = timezone.now()
-        due_items = FridgeItem.objects.filter(
-            owner=request.user,
-            status=FridgeItem.Status.MONITORING,
-            alert_trigger_at__lte=now,
-        ).order_by("estimated_reminder_date")
+        cutoff_date = date.today() - timedelta(days=REMINDER_DAYS_THRESHOLD)
+        due_items = (
+            FridgeItem.objects.filter(
+                owner=request.user,
+                status=FridgeItem.Status.MONITORING,
+            )
+            .filter(Q(purchase_date__lt=cutoff_date) | Q(alert_trigger_at__lte=now))
+            .order_by("purchase_date", "estimated_reminder_date")
+        )
         return Response(FridgeItemSerializer(due_items, many=True).data)
 
     @action(detail=True, methods=["post"])
@@ -195,16 +259,19 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
         item.status = FridgeItem.Status.CONSUMED
         item.reminder_acknowledged = True
         item.save(update_fields=["status", "reminder_acknowledged", "updated_at"])
+        resolve_notifications_for_item(item)
         return Response(FridgeItemSerializer(item).data)
 
     @action(detail=True, methods=["post"], url_path="continue-monitoring")
     def continue_monitoring(self, request, pk=None):
         item = self.get_object()
+        item.status = FridgeItem.Status.MONITORING
         item.reminder_acknowledged = True
         extra_note = request.data.get("notes")
         if extra_note:
             item.notes = extra_note
-        item.save(update_fields=["reminder_acknowledged", "notes", "updated_at"])
+        item.save(update_fields=["status", "reminder_acknowledged", "notes", "updated_at"])
+        resolve_notifications_for_item(item)
         return Response(FridgeItemSerializer(item).data)
 
     @action(detail=True, methods=["post"])
@@ -218,13 +285,14 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
         item.save(
             update_fields=["status", "discard_reason", "reminder_acknowledged", "updated_at"]
         )
+        resolve_notifications_for_item(item)
         return Response(FridgeItemSerializer(item).data)
 
     @action(detail=True, methods=["post"], url_path="offer-donation")
     def offer_donation(self, request, pk=None):
         """
         Convert an eligible sealed household item into a hyper-local donation listing
-        with masked home address and mandatory safety confirmation (Section 3.5 & 4).
+        with masked home address and mandatory safety confirmation.
         """
         item = self.get_object()
         if item.status != FridgeItem.Status.MONITORING:
@@ -291,19 +359,20 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
         item.save(
             update_fields=["status", "linked_listing_id", "reminder_acknowledged", "updated_at"]
         )
+        resolve_notifications_for_item(item)
 
         return Response(
             {
                 "item": FridgeItemSerializer(item).data,
                 "listing_id": listing.id,
-                "message": "Offered to hyper-local surplus pool (home address masked until reservation).",
+                "message": "Shared free nearby (your home address stays private until reserved).",
             },
             status=status.HTTP_201_CREATED,
         )
 
     @action(detail=False, methods=["get"], url_path="export")
     def export_records(self, request):
-        """Export household inventory & OCR draft records for data governance (Section 4)."""
+        """Export household inventory, notifications, & OCR draft records."""
         items = FridgeItemSerializer(
             FridgeItem.objects.filter(owner=request.user), many=True
         ).data
@@ -312,30 +381,63 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
             many=True,
             context={"request": request},
         ).data
+        notifications = FridgeNotificationSerializer(
+            FridgeNotification.objects.filter(owner=request.user), many=True
+        ).data
         return JsonResponse(
             {
                 "exported_at": timezone.now().isoformat(),
                 "household_user": request.user.username,
                 "fridge_items": items,
+                "notifications": notifications,
                 "ocr_drafts": drafts,
             }
         )
 
     @action(detail=False, methods=["delete"], url_path="purge")
     def purge_records(self, request):
-        """Allow household users to delete all personal fridge & OCR history (Section 4)."""
+        """Allow household users to delete all personal fridge, notification & OCR history."""
+        notifs_deleted, _ = FridgeNotification.objects.filter(owner=request.user).delete()
         items_deleted, _ = FridgeItem.objects.filter(owner=request.user).delete()
         drafts_deleted, _ = OCRDraft.objects.filter(owner=request.user).delete()
         return Response(
             {
                 "deleted_items": items_deleted,
                 "deleted_drafts": drafts_deleted,
+                "deleted_notifications": notifs_deleted,
             }
         )
 
 
+class FridgeNotificationViewSet(viewsets.ReadOnlyModelViewSet):
+    """List and acknowledge persistent reminders for items in the fridge > 2 days."""
+
+    serializer_class = FridgeNotificationSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        sync_fridge_notifications(self.request.user)
+        return FridgeNotification.objects.select_related("fridge_item").filter(
+            owner=self.request.user
+        )
+
+    @action(detail=True, methods=["post"])
+    def read(self, request, pk=None):
+        notif = self.get_object()
+        notif.is_read = True
+        notif.save(update_fields=["is_read", "updated_at"])
+        return Response(FridgeNotificationSerializer(notif).data)
+
+    @action(detail=False, methods=["post"], url_path="read-all")
+    def read_all(self, request):
+        updated = FridgeNotification.objects.filter(
+            owner=request.user, is_read=False
+        ).update(is_read=True)
+        return Response({"marked_read": updated})
+
+
 class ShelfLifeReferenceView(APIView):
-    """Expose shelf-life lookup table, sample receipts, and household OCR usability metrics."""
+    """Expose shelf-life lookup table, sample receipts, and Tesseract OCR status."""
 
     permission_classes = (permissions.AllowAny,)
 
@@ -361,6 +463,8 @@ class ShelfLifeReferenceView(APIView):
             {
                 "shelf_life_table": rows,
                 "sample_receipts": SAMPLE_RECEIPTS,
+                "tesseract_available": is_tesseract_available(),
+                "reminder_threshold_days": REMINDER_DAYS_THRESHOLD,
                 "ocr_metrics": {
                     "confirmed_drafts": total_confirmed,
                     "usable_rate_percent": usable_rate,

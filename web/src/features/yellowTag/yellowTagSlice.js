@@ -84,8 +84,8 @@ const yellowTagSlice = createSlice({
         state.bundles.unshift(action.payload);
         state.toast =
           action.payload.platform_status === "paused"
-            ? "Bundle saved as PAUSED: missing mandatory safety/storage field."
-            : "Yellow Tag bundle published & geofenced alerts dispatched!";
+            ? "Saved on hold — add storage instructions to make it live."
+            : "Your deal is live and neighbors nearby have been notified!";
       })
       .addCase(publishYellowTagBundle.rejected, (state, action) => {
         state.error = action.error.message;
@@ -94,13 +94,13 @@ const yellowTagSlice = createSlice({
         state.bundles = state.bundles.map((b) =>
           b.id === action.payload.id ? action.payload : b
         );
-        state.toast = "Listing paused and alerts halted.";
+        state.toast = "Deal paused and notifications stopped.";
       })
       .addCase(resumeYellowTagBundle.fulfilled, (state, action) => {
         state.bundles = state.bundles.map((b) =>
           b.id === action.payload.id ? action.payload : b
         );
-        state.toast = "Listing verified and resumed.";
+        state.toast = "Deal is available again!";
       })
       .addCase(resumeYellowTagBundle.rejected, (state, action) => {
         state.error = action.error.message;
