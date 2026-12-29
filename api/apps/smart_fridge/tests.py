@@ -143,3 +143,49 @@ class SmartFridgeTests(TestCase):
                 export_resp = self.client.get("/api/smart-fridge/items/export/")
                 self.assertEqual(export_resp.status_code, 200)
                 self.assertIn("notifications", export_resp.json())
+
+    def test_filters_out_non_grocery_receipt_lines_and_blocks_them_on_confirm(self):
+        raw_receipt = "\n".join([
+            "Store #9156",
+            "240 Example Avenue",
+            "Metro City, NY 10018",
+            "Date: 13/11/2026",
+            "Customer: Dario Ashford",
+            "Member ID: AC-551266",
+            "Large Eggs 12ct        4.99",
+            "Ground coffee 120z     8.50",
+            "Orange Juice 52oz      5.25",
+            "whole Milk 1 gal       3.99",
+            "Subtotal              22.73",
+            "Entry Method Chip Insert",
+        ])
+        scan_resp = self.client.post(
+            "/api/smart-fridge/ocr-drafts/scan/",
+            {"raw_text": raw_receipt, "source": "text_paste"},
+            format="json",
+        )
+        self.assertEqual(scan_resp.status_code, 201)
+        names = [it["name"] for it in scan_resp.data["extracted_items"]]
+        self.assertEqual(names, ["Eggs", "Ground Coffee", "Orange Juice", "Whole Milk"])
+        self.assertEqual(scan_resp.data["purchase_date"], "2026-11-13")
+
+        # Verify confirm() also rejects non-grocery items sent directly to the API
+        draft_id = scan_resp.data["id"]
+        confirm_resp = self.client.post(
+            f"/api/smart-fridge/ocr-drafts/{draft_id}/confirm/",
+            {
+                "items": [
+                    *scan_resp.data["extracted_items"],
+                    {"name": "Store #9156", "quantity": 1, "purchase_date": "2026-11-13"},
+                    {"name": "Entry Method Chip Insert", "quantity": 1, "purchase_date": "2026-11-13"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(confirm_resp.status_code, 201)
+        saved_names = [it["name"] for it in confirm_resp.data["created_items"]]
+        self.assertEqual(saved_names, ["Eggs", "Ground Coffee", "Orange Juice", "Whole Milk"])
+        self.assertEqual(
+            confirm_resp.data["rejected_items"],
+            ["Store #9156", "Entry Method Chip Insert"],
+        )

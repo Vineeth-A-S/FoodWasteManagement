@@ -10,9 +10,11 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import IsListingOwnerOrAdmin
 from apps.marketplace.models import (
     AlertNotification,
+    DonorRating,
     ListingEvent,
     Reservation,
     SurplusListing,
+    get_donor_rating_stats_map,
 )
 from apps.marketplace.serializers import (
     AlertNotificationSerializer,
@@ -103,6 +105,11 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
         try:
             user_lat = float(request.query_params.get("lat", default_lat))
             user_lon = float(request.query_params.get("lon", default_lon))
+            if not (-90.0 <= user_lat <= 90.0 and -180.0 <= user_lon <= 180.0):
+                return Response(
+                    {"detail": "Latitude must be between -90 and 90, longitude between -180 and 180."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             radius_km = min(10.0, max(0.5, float(request.query_params.get("radius_km", default_rad))))
             alpha = request.query_params.get("alpha")
             beta = request.query_params.get("beta")
@@ -132,7 +139,11 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
             gamma=gamma_f,
             include_out_of_radius=(mine or request.query_params.get("all_distances") == "true"),
         )
-        serializer = self.get_serializer(ranked, many=True)
+        ctx = self.get_serializer_context()
+        ctx["donor_rating_stats_map"] = get_donor_rating_stats_map(
+            [item.donor_id for item in ranked]
+        )
+        serializer = self.get_serializer(ranked, many=True, context=ctx)
         return Response(serializer.data)
 
     def perform_create(self, serializer):
@@ -278,7 +289,9 @@ class ReservationViewSet(viewsets.ReadOnlyModelViewSet):
         close_expired_listings()
         user = self.request.user
         scope = self.request.query_params.get("scope", "all")
-        qs = Reservation.objects.select_related("listing", "listing__donor", "recipient")
+        qs = Reservation.objects.select_related(
+            "listing", "listing__donor", "recipient", "donor_rating"
+        )
         if scope == "incoming":
             return qs.filter(listing__donor=user)
         if scope == "mine":
@@ -286,6 +299,15 @@ class ReservationViewSet(viewsets.ReadOnlyModelViewSet):
         if user.is_staff or user.role == "admin":
             return qs
         return qs.filter(Q(recipient=user) | Q(listing__donor=user))
+
+    def list(self, request, *args, **kwargs):
+        queryset = list(self.filter_queryset(self.get_queryset()))
+        ctx = self.get_serializer_context()
+        ctx["donor_rating_stats_map"] = get_donor_rating_stats_map(
+            [r.listing.donor_id for r in queryset]
+        )
+        serializer = self.get_serializer(queryset, many=True, context=ctx)
+        return Response(serializer.data)
 
     @action(detail=True, methods=["post"])
     def confirm(self, request, pk=None):
@@ -298,13 +320,100 @@ class ReservationViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({"detail": "Not authorized to confirm collection."}, status=403)
         packaging_ok = bool(request.data.get("packaging_ok", True))
         notes = request.data.get("handover_notes", "")
+
+        # Optional 1-5 star food-quality rating when receiver collects a free donation
+        raw_rating = request.data.get("rating")
+        rating_comment = str(request.data.get("rating_comment", "")).strip()[:255]
+        parsed_rating = None
+        if raw_rating is not None and raw_rating != "":
+            if reservation.claim_route != Reservation.ClaimRoute.DONATION:
+                return Response(
+                    {"detail": "Food quality ratings are only for free shared food."},
+                    status=400,
+                )
+            if reservation.recipient_id != request.user.id:
+                return Response(
+                    {"detail": "Only the person receiving the food can rate the donor."},
+                    status=403,
+                )
+            try:
+                parsed_rating = int(raw_rating)
+            except (TypeError, ValueError):
+                return Response({"detail": "Rating must be a whole number from 1 to 5."}, status=400)
+            if not (1 <= parsed_rating <= 5):
+                return Response({"detail": "Rating must be between 1 and 5 stars."}, status=400)
+
         try:
             updated = confirm_collection(
                 reservation.id, actor=request.user, packaging_ok=packaging_ok, handover_notes=notes
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
+
+        if packaging_ok and parsed_rating is not None and not hasattr(updated, "donor_rating"):
+            DonorRating.objects.create(
+                reservation=updated,
+                donor=updated.listing.donor,
+                reviewer=request.user,
+                rating=parsed_rating,
+                comment=rating_comment,
+            )
+            updated = Reservation.objects.select_related(
+                "listing", "listing__donor", "recipient", "donor_rating"
+            ).get(pk=updated.id)
+
         return Response(ReservationSerializer(updated).data)
+
+    @action(detail=True, methods=["post"])
+    def rate(self, request, pk=None):
+        """Allow the receiver to rate a donor's food quality (1–5 stars) for free food."""
+        reservation = self.get_object()
+        if reservation.recipient_id != request.user.id:
+            return Response(
+                {"detail": "Only the person receiving the food can rate the donor."},
+                status=403,
+            )
+        if reservation.claim_route != Reservation.ClaimRoute.DONATION:
+            return Response(
+                {"detail": "Only free shared food donations can be rated."},
+                status=400,
+            )
+        if reservation.status != Reservation.Status.COLLECTED:
+            return Response(
+                {"detail": "You can rate the donor after receiving the food."},
+                status=400,
+            )
+        if DonorRating.objects.filter(reservation=reservation).exists():
+            return Response(
+                {"detail": "You have already rated this pickup."},
+                status=400,
+            )
+
+        try:
+            score = int(request.data.get("rating"))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Rating must be a whole number from 1 to 5."},
+                status=400,
+            )
+        if not (1 <= score <= 5):
+            return Response(
+                {"detail": "Rating must be between 1 and 5 stars."},
+                status=400,
+            )
+
+        comment = str(request.data.get("comment", "")).strip()[:255]
+        DonorRating.objects.create(
+            reservation=reservation,
+            donor=reservation.listing.donor,
+            reviewer=request.user,
+            rating=score,
+            comment=comment,
+        )
+        updated = Reservation.objects.select_related(
+            "listing", "listing__donor", "recipient", "donor_rating"
+        ).get(pk=reservation.id)
+        return Response(ReservationSerializer(updated).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):

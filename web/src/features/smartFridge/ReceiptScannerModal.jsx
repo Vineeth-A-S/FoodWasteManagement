@@ -44,6 +44,7 @@ export default function ReceiptScannerModal({
         shelf_life_days: 5,
         purchase_date: defaultDate,
         needs_review: false,
+        is_manual: true,
       },
     ]);
   };
@@ -162,19 +163,20 @@ export default function ReceiptScannerModal({
                 {editableItems.length === 0 ? (
                   <>
                     <AlertTriangle size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
-                    <strong>No items were read from that photo.</strong> Try a brighter, closer
-                    receipt photo or add your items manually below.
+                    <strong>No grocery items were found on that bill.</strong> Non-grocery
+                    lines were skipped automatically. Try a clearer photo or add items below.
                   </>
                 ) : activeDraft.status === "needs_review" ? (
                   <>
                     <AlertTriangle size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
-                    <strong>Some details need a quick look.</strong> Please check highlighted
-                    items and the purchase date below before saving.
+                    <strong>Some details need a quick look.</strong> Only grocery items were
+                    kept — check the highlighted items and purchase date below.
                   </>
                 ) : (
                   <>
                     <CheckCircle2 size={15} style={{ verticalAlign: "text-bottom" }} />{" "}
-                    <strong>We found {editableItems.length} items!</strong> Bought date:{" "}
+                    <strong>We found {editableItems.length} grocery items!</strong> Only
+                    groceries were kept. Bought date:{" "}
                     <span className="mono">{activeDraft.purchase_date || "Today"}</span>.
                   </>
                 )}

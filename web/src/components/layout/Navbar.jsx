@@ -2,7 +2,6 @@ import React from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import {
-  BarChart3,
   Contrast,
   Leaf,
   LogIn,
@@ -41,9 +40,6 @@ export default function Navbar() {
           </NavLink>
           <NavLink to="/smart-fridge" className="nav-link">
             <Refrigerator size={16} /> My Fridge
-          </NavLink>
-          <NavLink to="/impact" className="nav-link">
-            <BarChart3 size={16} /> Our Impact
           </NavLink>
         </nav>
 

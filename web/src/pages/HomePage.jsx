@@ -186,8 +186,6 @@ export default function HomePage() {
                 ? "/yellow-tag"
                 : acc.role === "household"
                 ? "/smart-fridge"
-                : acc.role === "admin"
-                ? "/impact"
                 : "/marketplace";
             const isActive = user?.username === acc.username;
             return (

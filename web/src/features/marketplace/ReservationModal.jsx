@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { X } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 
 export default function ReservationModal({ listing, userRole, onClose, onConfirm }) {
   const defaultRoute =
@@ -31,6 +31,20 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
         <p style={{ margin: "0 0 0.75rem" }}>
           <strong>{listing.title}</strong> — {listing.donor_name}
         </p>
+
+        {listing.donor_is_risky && (
+          <div className="banner banner-error" style={{ fontSize: "0.84rem" }} role="alert">
+            <span>
+              <AlertTriangle size={15} style={{ verticalAlign: "text-bottom", marginRight: 5 }} />
+              <strong>Warning — Risky Donor:</strong> This donor has an average food quality
+              rating of <strong>{Number(listing.donor_rating).toFixed(1)}/5</strong> across{" "}
+              {listing.donor_rating_count}{" "}
+              {listing.donor_rating_count === 1 ? "review" : "reviews"}. Please inspect smell,
+              freshness, and packaging carefully before accepting the food.
+            </span>
+          </div>
+        )}
+
         <p className="muted" style={{ fontSize: "0.85rem" }}>
           Once you reserve, we&apos;ll show you the exact pickup address and a short pickup
           code to share when you arrive.

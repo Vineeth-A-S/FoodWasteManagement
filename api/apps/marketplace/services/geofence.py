@@ -106,6 +106,7 @@ def filter_and_rank_listings(
         listing.remaining_minutes = int(remaining_sec // 60)
         listing.ranking_score = score
         listing.within_geofence = dist <= radius_km
+        listing.within_3km = dist <= 3.0
         ranked.append(listing)
 
     ranked.sort(key=lambda item: item.ranking_score, reverse=True)

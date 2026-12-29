@@ -4,9 +4,11 @@ from rest_framework import serializers
 
 from apps.marketplace.models import (
     AlertNotification,
+    DonorRating,
     ListingEvent,
     Reservation,
     SurplusListing,
+    get_donor_rating_stats,
 )
 from apps.marketplace.services.geofence import mask_coordinates
 
@@ -37,10 +39,14 @@ class SurplusListingSerializer(serializers.ModelSerializer):
     donor_name = serializers.SerializerMethodField()
     donor_role = serializers.SerializerMethodField()
     donor_verified = serializers.SerializerMethodField()
+    donor_rating = serializers.SerializerMethodField()
+    donor_rating_count = serializers.SerializerMethodField()
+    donor_is_risky = serializers.SerializerMethodField()
     distance_km = serializers.SerializerMethodField()
     remaining_minutes = serializers.SerializerMethodField()
     ranking_score = serializers.SerializerMethodField()
     within_geofence = serializers.SerializerMethodField()
+    within_3km = serializers.SerializerMethodField()
     coordinates_masked = serializers.SerializerMethodField()
     display_latitude = serializers.SerializerMethodField()
     display_longitude = serializers.SerializerMethodField()
@@ -56,6 +62,9 @@ class SurplusListingSerializer(serializers.ModelSerializer):
             "donor_name",
             "donor_role",
             "donor_verified",
+            "donor_rating",
+            "donor_rating_count",
+            "donor_is_risky",
             "title",
             "description",
             "category",
@@ -92,6 +101,7 @@ class SurplusListingSerializer(serializers.ModelSerializer):
             "remaining_minutes",
             "ranking_score",
             "within_geofence",
+            "within_3km",
             "recent_events",
         )
         read_only_fields = (
@@ -133,8 +143,23 @@ class SurplusListingSerializer(serializers.ModelSerializer):
     def get_donor_role(self, obj):
         return obj.donor.role
 
+    def _donor_stats(self, obj):
+        stats_map = self.context.get("donor_rating_stats_map")
+        if stats_map is not None and obj.donor_id in stats_map:
+            return stats_map[obj.donor_id]
+        return get_donor_rating_stats(obj.donor_id)
+
     def get_donor_verified(self, obj):
         return obj.donor.verified
+
+    def get_donor_rating(self, obj):
+        return self._donor_stats(obj)["average_rating"]
+
+    def get_donor_rating_count(self, obj):
+        return self._donor_stats(obj)["rating_count"]
+
+    def get_donor_is_risky(self, obj):
+        return self._donor_stats(obj)["is_risky"]
 
     def get_distance_km(self, obj):
         return getattr(obj, "distance_km", None)
@@ -150,6 +175,12 @@ class SurplusListingSerializer(serializers.ModelSerializer):
 
     def get_within_geofence(self, obj):
         return getattr(obj, "within_geofence", True)
+
+    def get_within_3km(self, obj):
+        if hasattr(obj, "within_3km"):
+            return bool(obj.within_3km)
+        dist = getattr(obj, "distance_km", None)
+        return (dist <= 3.0) if dist is not None else True
 
     def get_coordinates_masked(self, obj):
         return not self._can_see_exact_location(obj)
@@ -195,12 +226,48 @@ class SurplusListingSerializer(serializers.ModelSerializer):
         return value
 
 
+class DonorRatingSerializer(serializers.ModelSerializer):
+    reviewer_name = serializers.SerializerMethodField()
+    donor_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DonorRating
+        fields = (
+            "id",
+            "reservation",
+            "donor",
+            "donor_name",
+            "reviewer",
+            "reviewer_name",
+            "rating",
+            "comment",
+            "created_at",
+        )
+        read_only_fields = ("id", "donor", "reviewer", "created_at")
+
+    def get_reviewer_name(self, obj):
+        return obj.reviewer.display_name()
+
+    def get_donor_name(self, obj):
+        return obj.donor.display_name()
+
+    def validate_rating(self, value):
+        if value < 1 or value > 5:
+            raise serializers.ValidationError("Rating must be between 1 and 5 stars.")
+        return value
+
+
 class ReservationSerializer(serializers.ModelSerializer):
     listing_title = serializers.CharField(source="listing.title", read_only=True)
     listing_category = serializers.CharField(source="listing.category", read_only=True)
     listing_unit = serializers.CharField(source="listing.unit", read_only=True)
     listing_module = serializers.CharField(source="listing.module_source", read_only=True)
+    donor = serializers.IntegerField(source="listing.donor_id", read_only=True)
     donor_name = serializers.SerializerMethodField()
+    donor_rating = serializers.SerializerMethodField()
+    donor_rating_count = serializers.SerializerMethodField()
+    donor_is_risky = serializers.SerializerMethodField()
+    my_rating = serializers.SerializerMethodField()
     recipient_name = serializers.SerializerMethodField()
     pickup_address = serializers.CharField(
         source="listing.pickup_address_private", read_only=True
@@ -218,7 +285,12 @@ class ReservationSerializer(serializers.ModelSerializer):
             "listing_category",
             "listing_unit",
             "listing_module",
+            "donor",
             "donor_name",
+            "donor_rating",
+            "donor_rating_count",
+            "donor_is_risky",
+            "my_rating",
             "recipient",
             "recipient_name",
             "quantity",
@@ -240,8 +312,35 @@ class ReservationSerializer(serializers.ModelSerializer):
             "cancelled_at",
         )
 
+    def _donor_stats(self, obj):
+        donor_id = obj.listing.donor_id
+        stats_map = self.context.get("donor_rating_stats_map")
+        if stats_map is not None and donor_id in stats_map:
+            return stats_map[donor_id]
+        return get_donor_rating_stats(donor_id)
+
     def get_donor_name(self, obj):
         return obj.listing.donor.display_name()
+
+    def get_donor_rating(self, obj):
+        return self._donor_stats(obj)["average_rating"]
+
+    def get_donor_rating_count(self, obj):
+        return self._donor_stats(obj)["rating_count"]
+
+    def get_donor_is_risky(self, obj):
+        return self._donor_stats(obj)["is_risky"]
+
+    def get_my_rating(self, obj):
+        rating_obj = getattr(obj, "donor_rating", None)
+        if rating_obj is None:
+            return None
+        return {
+            "id": rating_obj.id,
+            "rating": rating_obj.rating,
+            "comment": rating_obj.comment,
+            "created_at": rating_obj.created_at,
+        }
 
     def get_recipient_name(self, obj):
         return obj.recipient.display_name()

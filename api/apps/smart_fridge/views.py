@@ -31,6 +31,7 @@ from apps.smart_fridge.services.ocr_pipeline import (
 from apps.smart_fridge.services.shelf_life import (
     SHELF_LIFE_TABLE,
     compute_reminder_dates,
+    match_grocery_item,
     normalize_item,
 )
 
@@ -85,7 +86,7 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
 
         # Optional direct save into fridge DB when requested by automated clients
         if auto_save and result["extracted_items"]:
-            created_items = self._save_items_from_draft(
+            created_items, rejected_items = self._save_items_from_draft(
                 request.user, draft, result["extracted_items"]
             )
             sync_fridge_notifications(request.user)
@@ -93,6 +94,7 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
                 {
                     **OCRDraftSerializer(draft, context={"request": request}).data,
                     "created_items": FridgeItemSerializer(created_items, many=True).data,
+                    "rejected_items": rejected_items,
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -102,10 +104,13 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    def _save_items_from_draft(self, user, draft: OCRDraft, submitted_items: list[dict]) -> list[FridgeItem]:
+    def _save_items_from_draft(
+        self, user, draft: OCRDraft, submitted_items: list[dict]
+    ) -> tuple[list[FridgeItem], list[str]]:
         orig_names = [i.get("name", "").lower() for i in draft.extracted_items]
         corrections = 0
         created_items = []
+        rejected_items = []
         default_purchase_date = draft.purchase_date or date.today()
 
         for idx, item in enumerate(submitted_items):
@@ -115,7 +120,18 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
             if idx < len(orig_names) and name.lower() != orig_names[idx]:
                 corrections += 1
 
-            norm = normalize_item(name, explicit_category=item.get("category", ""))
+            # Compare against grocery list: only store OCR-extracted items that exist in groceries
+            matched_grocery = match_grocery_item(
+                name, explicit_category=item.get("category", "")
+            )
+            is_manual = bool(item.get("is_manual", False))
+            if matched_grocery is None and not is_manual:
+                rejected_items.append(name)
+                continue
+
+            norm = matched_grocery or normalize_item(
+                name, explicit_category=item.get("category", "")
+            )
             storage = item.get("storage_location") or norm["storage_location"]
             try:
                 shelf_days = max(1, int(item.get("shelf_life_days") or norm["shelf_life_days"]))
@@ -138,11 +154,10 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
             except ValueError:
                 p_date = default_purchase_date
 
-            reminder_dt, alert_dt = compute_reminder_dates(p_date, shelf_days, storage)
             fridge_item = FridgeItem.objects.create(
                 owner=user,
                 ocr_draft=draft,
-                name=name,
+                name=norm["normalized_name"] if matched_grocery and not is_manual else name,
                 normalized_name=norm["normalized_name"],
                 category=item.get("category") or norm["category"],
                 quantity=qty,
@@ -151,8 +166,8 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
                 storage_location=storage,
                 is_sealed=bool(item.get("is_sealed", True)),
                 purchase_date=p_date,
-                estimated_reminder_date=reminder_dt,
-                alert_trigger_at=alert_dt,
+                estimated_reminder_date=compute_reminder_dates(p_date, shelf_days, storage)[0],
+                alert_trigger_at=compute_reminder_dates(p_date, shelf_days, storage)[1],
                 notes=str(item.get("notes", "")),
             )
             created_items.append(fridge_item)
@@ -162,7 +177,7 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
         draft.status = OCRDraft.Status.CONFIRMED
         draft.confirmed_at = timezone.now()
         draft.save()
-        return created_items
+        return created_items, rejected_items
 
     @action(detail=True, methods=["post"])
     def confirm(self, request, pk=None):
@@ -179,11 +194,13 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
 
         if not submitted_items:
             return Response(
-                {"detail": "No items supplied to save into your fridge."},
+                {"detail": "No grocery items supplied to save into your fridge."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        created_items = self._save_items_from_draft(request.user, draft, submitted_items)
+        created_items, rejected_items = self._save_items_from_draft(
+            request.user, draft, submitted_items
+        )
         # Immediately generate notifications for any receipt items bought > 2 days ago
         sync_fridge_notifications(request.user)
 
@@ -191,6 +208,7 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
             {
                 "draft": OCRDraftSerializer(draft, context={"request": request}).data,
                 "created_items": FridgeItemSerializer(created_items, many=True).data,
+                "rejected_items": rejected_items,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -462,6 +480,7 @@ class ShelfLifeReferenceView(APIView):
         return Response(
             {
                 "shelf_life_table": rows,
+                "grocery_count": len(rows),
                 "sample_receipts": SAMPLE_RECEIPTS,
                 "tesseract_available": is_tesseract_available(),
                 "reminder_threshold_days": REMINDER_DAYS_THRESHOLD,

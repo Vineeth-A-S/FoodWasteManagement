@@ -1,7 +1,15 @@
 import React from "react";
-import { AlertTriangle, EyeOff, LockOpen, MapPin, ShieldCheck } from "lucide-react";
+import {
+  CheckCircle2,
+  EyeOff,
+  LockOpen,
+  MapPin,
+  ShieldCheck,
+  AlertTriangle,
+} from "lucide-react";
 import CountdownTimer from "../../components/common/CountdownTimer";
 import StatusBadge from "../../components/common/StatusBadge";
+import DonorRatingBadge from "./DonorRatingBadge";
 import { formatMatchLabel } from "../../utils/labels";
 
 export default function ListingCard({ listing, onReserve, canReserve }) {
@@ -27,7 +35,28 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
               <ShieldCheck size={11} /> Verified
             </span>
           )}
+          <DonorRatingBadge
+            rating={listing.donor_rating}
+            count={listing.donor_rating_count}
+            isRisky={listing.donor_is_risky}
+            showEmpty={listing.donation_eligible}
+          />
         </div>
+
+        {listing.donor_is_risky && (
+          <div
+            className="banner banner-error"
+            style={{ padding: "0.55rem 0.75rem", fontSize: "0.8rem", marginBottom: "0.65rem" }}
+            role="alert"
+          >
+            <span>
+              <AlertTriangle size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+              <strong>Risky Donor Warning:</strong> Past receivers rated this donor&apos;s food{" "}
+              <strong>{Number(listing.donor_rating).toFixed(1)}/5</strong> (below 2.5). Check the
+              food carefully before accepting.
+            </span>
+          </div>
+        )}
 
         {listing.description && (
           <p className="muted" style={{ margin: "0 0 0.65rem", fontSize: "0.88rem" }}>
@@ -45,9 +74,25 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
           }}
         >
           <div className="row-between">
-            <span>
+            <span className="row-gap" style={{ gap: 6 }}>
               <MapPin size={13} style={{ verticalAlign: "text-bottom" }} />{" "}
-              {listing.distance_km !== null ? `${listing.distance_km} km away` : listing.neighborhood}
+              {listing.distance_km !== null
+                ? `${listing.distance_km} km away`
+                : listing.neighborhood}
+              {listing.distance_km !== null && (
+                <span
+                  className={`badge ${listing.within_3km ? "badge-green" : "badge-urgent"}`}
+                  style={{ fontSize: "0.7rem" }}
+                >
+                  {listing.within_3km ? (
+                    <>
+                      <CheckCircle2 size={11} /> Within 3 km
+                    </>
+                  ) : (
+                    "Outside 3 km"
+                  )}
+                </span>
+              )}
             </span>
             {listing.ranking_score !== null && (
               <span className="badge badge-info">{formatMatchLabel(listing.ranking_score)}</span>

@@ -1,17 +1,23 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
+  LocateFixed,
   MapPin,
   PackageCheck,
   RefreshCw,
   SlidersHorizontal,
+  Star,
   XCircle,
 } from "lucide-react";
 import EmptyState from "../../components/common/EmptyState";
 import StatusBadge from "../../components/common/StatusBadge";
+import { updateProfile } from "../auth/authSlice";
+import DonorRatingBadge from "./DonorRatingBadge";
+import DonorRatingModal from "./DonorRatingModal";
 import ListingCard from "./ListingCard";
 import ReservationModal from "./ReservationModal";
 import {
@@ -22,6 +28,8 @@ import {
   fetchAlerts,
   fetchMarketplaceListings,
   fetchReservations,
+  locateCurrentUser,
+  rateDonationDonor,
   reserveSurplusListing,
   setMarketplaceFilters,
 } from "./marketplaceSlice";
@@ -36,20 +44,37 @@ const SORT_PRESETS = [
 export default function MarketplacePage() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
-  const { listings, reservations, alerts, filters, loading, error, toast } = useSelector(
-    (state) => state.marketplace
-  );
+  const {
+    listings,
+    reservations,
+    alerts,
+    filters,
+    userLocation,
+    loading,
+    error,
+    toast,
+  } = useSelector((state) => state.marketplace);
 
   const [tab, setTab] = useState("discover");
   const [selectedListing, setSelectedListing] = useState(null);
+  const [ratingTarget, setRatingTarget] = useState(null); // { reservation, mode: "confirm" | "rate" }
   const [sortPreset, setSortPreset] = useState("best");
+  const [savingLocation, setSavingLocation] = useState(false);
+  const didAutoLocate = useRef(false);
 
-  const loadData = () => {
+  // Prefer live GPS coordinates -> signed-in account location -> JP Nagar default
+  const effectiveLat = userLocation.lat ?? user?.latitude ?? 12.9063;
+  const effectiveLon = userLocation.lon ?? user?.longitude ?? 77.5857;
+
+  const loadData = (overrideCoords = null) => {
+    const lat = overrideCoords?.lat ?? effectiveLat;
+    const lon = overrideCoords?.lon ?? effectiveLon;
     dispatch(
       fetchMarketplaceListings({
         ...filters,
-        lat: user?.latitude ?? 12.9063,
-        lon: user?.longitude ?? 77.5857,
+        all_distances: filters.all_distances ? "true" : "",
+        lat,
+        lon,
       })
     );
     if (user) {
@@ -59,9 +84,35 @@ export default function MarketplacePage() {
   };
 
   useEffect(() => {
+    if (!didAutoLocate.current) {
+      didAutoLocate.current = true;
+      dispatch(locateCurrentUser());
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, user?.id]);
+  }, [filters, user?.id, userLocation.lat, userLocation.lon]);
+
+  const handleLocateMe = async () => {
+    const res = await dispatch(locateCurrentUser());
+    if (!res.error && res.payload?.lat !== undefined) {
+      loadData({ lat: res.payload.lat, lon: res.payload.lon });
+    }
+  };
+
+  const handleSaveLocationToAccount = async () => {
+    if (!user || userLocation.lat === null || userLocation.lon === null) return;
+    setSavingLocation(true);
+    await dispatch(
+      updateProfile({
+        latitude: userLocation.lat,
+        longitude: userLocation.lon,
+      })
+    );
+    setSavingLocation(false);
+  };
 
   const handleSortChange = (presetId) => {
     setSortPreset(presetId);
@@ -83,13 +134,33 @@ export default function MarketplacePage() {
     }
   };
 
+  const within3Count = listings.filter((l) => l.within_3km).length;
+  const locationBannerText =
+    userLocation.status === "loading"
+      ? "Finding your current location to check food within 3 km..."
+      : userLocation.source === "gps"
+      ? `Using your live location${
+          userLocation.accuracyMeters ? ` (±${userLocation.accuracyMeters} m)` : ""
+        } — ${within3Count} ${within3Count === 1 ? "item" : "items"} within 3 km.`
+      : userLocation.source === "network"
+      ? `Using approximate network location${
+          userLocation.areaLabel ? ` (${userLocation.areaLabel})` : ""
+        } — ${within3Count} ${within3Count === 1 ? "item" : "items"} within 3 km.`
+      : userLocation.error
+      ? `${userLocation.error} Showing distance from ${
+          user ? user.neighborhood : "JP Nagar"
+        }.`
+      : `Showing distance from ${user ? user.neighborhood : "JP Nagar"}.`;
+
   return (
     <div>
       <div className="row-between" style={{ marginBottom: "1rem" }}>
         <div>
           <h1>Nearby Surplus Food</h1>
           <p className="muted" style={{ margin: 0 }}>
-            Fresh extra food from local shops and neighbors within {filters.radius_km} km of you.
+            {filters.all_distances
+              ? "Showing all available food with exact distances from your location."
+              : `Only showing food actually within ${filters.radius_km} km of your location.`}
           </p>
         </div>
 
@@ -144,17 +215,49 @@ export default function MarketplacePage() {
         </div>
       )}
 
-      {!user && (
-        <div className="banner banner-warn">
-          <span>
-            Showing food near JP Nagar.{" "}
-            <Link to="/auth" style={{ textDecoration: "underline", fontWeight: 700 }}>
-              Sign in
-            </Link>{" "}
-            to reserve food and see the exact pickup address.
-          </span>
+      <div
+        className={`banner ${
+          userLocation.source === "gps" || userLocation.source === "network"
+            ? "banner-success"
+            : userLocation.error
+            ? "banner-warn"
+            : "banner-info"
+        }`}
+      >
+        <span>
+          <LocateFixed size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
+          {locationBannerText}{" "}
+          {!user && (
+            <>
+              <Link to="/auth" style={{ textDecoration: "underline", fontWeight: 700 }}>
+                Sign in
+              </Link>{" "}
+              to reserve food.
+            </>
+          )}
+        </span>
+        <div className="row-gap">
+          {user && (userLocation.source === "gps" || userLocation.source === "network") && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={savingLocation}
+              onClick={handleSaveLocationToAccount}
+            >
+              {savingLocation ? "Saving..." : "Save as my location"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={userLocation.status === "loading"}
+            onClick={handleLocateMe}
+          >
+            <LocateFixed size={14} />{" "}
+            {userLocation.status === "loading" ? "Locating..." : "Use My Location"}
+          </button>
         </div>
-      )}
+      </div>
 
       {tab === "discover" && (
         <>
@@ -163,20 +266,39 @@ export default function MarketplacePage() {
               <strong className="row-gap">
                 <SlidersHorizontal size={16} /> Filter Nearby Food
               </strong>
-              <button type="button" className="btn btn-sm" onClick={loadData}>
-                <RefreshCw size={14} /> Refresh
-              </button>
+              <div className="row-gap">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${!filters.all_distances ? "btn-primary" : ""}`}
+                  onClick={() =>
+                    dispatch(
+                      setMarketplaceFilters({
+                        all_distances: !filters.all_distances,
+                        radius_km: !filters.all_distances ? filters.radius_km : 3.0,
+                      })
+                    )
+                  }
+                >
+                  {filters.all_distances ? "Show Only Within 3 km" : "Within 3 km Only (On)"}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => loadData()}>
+                  <RefreshCw size={14} /> Refresh
+                </button>
+              </div>
             </div>
 
             <div className="grid-4">
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="f-radius">Distance: within {filters.radius_km} km</label>
+                <label htmlFor="f-radius">
+                  Distance: within {filters.radius_km} km
+                </label>
                 <input
                   id="f-radius"
                   type="range"
                   min="1"
                   max="5"
                   step="0.5"
+                  disabled={filters.all_distances}
                   value={filters.radius_km}
                   onChange={(e) =>
                     dispatch(setMarketplaceFilters({ radius_km: Number(e.target.value) }))
@@ -252,12 +374,21 @@ export default function MarketplacePage() {
           </section>
 
           {loading ? (
-            <div className="card">Looking for food near you...</div>
+            <div className="card">Checking distances from your location...</div>
           ) : listings.length === 0 ? (
             <EmptyState
               icon={MapPin}
-              title="No food available nearby right now"
-              description="Try increasing the distance slider or clearing your filters to see more listings."
+              title={`No food found within ${filters.radius_km} km of you`}
+              description="Try showing all distances to see food farther away, or check back later when shops post fresh deals."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => dispatch(setMarketplaceFilters({ all_distances: true }))}
+                >
+                  Show All Distances
+                </button>
+              }
             />
           ) : (
             <div className="grid-3">
@@ -299,6 +430,11 @@ export default function MarketplacePage() {
                         <span className="badge badge-yellow mono">
                           Pickup Code: {res.pickup_code}
                         </span>
+                        <DonorRatingBadge
+                          rating={res.donor_rating}
+                          count={res.donor_rating_count}
+                          isRisky={res.donor_is_risky}
+                        />
                       </div>
                       <div className="muted" style={{ fontSize: "0.84rem", marginTop: "0.25rem" }}>
                         {res.quantity} {res.listing_unit} (
@@ -308,59 +444,114 @@ export default function MarketplacePage() {
                       <div style={{ fontSize: "0.84rem", marginTop: "0.25rem" }}>
                         <strong>Pickup Address:</strong> {res.pickup_address}
                       </div>
+                      {res.donor_is_risky && res.status === "confirmed" && (
+                        <div
+                          style={{
+                            color: "var(--urgent)",
+                            fontSize: "0.82rem",
+                            fontWeight: 600,
+                            marginTop: "0.3rem",
+                          }}
+                        >
+                          <AlertTriangle size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+                          Warning: This donor&apos;s average food rating is{" "}
+                          {Number(res.donor_rating).toFixed(1)}/5 — check freshness carefully.
+                        </div>
+                      )}
+                      {res.my_rating && (
+                        <div
+                          style={{
+                            fontSize: "0.82rem",
+                            marginTop: "0.3rem",
+                            color: "var(--primary)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Star
+                            size={13}
+                            fill="#f4c430"
+                            color="#d9a714"
+                            style={{ verticalAlign: "text-bottom", marginRight: 4 }}
+                          />
+                          You rated this food {res.my_rating.rating}/5
+                          {res.my_rating.comment ? ` — "${res.my_rating.comment}"` : ""}
+                        </div>
+                      )}
                     </div>
 
-                    {res.status === "confirmed" && (
-                      <div className="row-gap">
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={async () => {
-                            await dispatch(
-                              confirmReservationHandover({
-                                reservationId: res.id,
-                                packagingOk: true,
-                                handoverNotes: "Picked up in good condition.",
-                              })
-                            );
-                            loadData();
-                          }}
-                        >
-                          <CheckCircle2 size={14} /> Picked Up
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          onClick={async () => {
-                            await dispatch(
-                              confirmReservationHandover({
-                                reservationId: res.id,
-                                packagingOk: false,
-                                handoverNotes: "Packaging looked damaged; paused to keep everyone safe.",
-                              })
-                            );
-                            loadData();
-                          }}
-                        >
-                          Report Problem
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={async () => {
-                            await dispatch(
-                              cancelReservationOrder({
-                                reservationId: res.id,
-                                reason: "Could not make it in time.",
-                              })
-                            );
-                            loadData();
-                          }}
-                        >
-                          <XCircle size={14} /> Cancel
-                        </button>
-                      </div>
-                    )}
+                    <div className="row-gap">
+                      {res.status === "confirmed" && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={async () => {
+                              const isReceiverOfFreeFood =
+                                res.claim_route === "donation" && res.recipient === user.id;
+                              if (isReceiverOfFreeFood) {
+                                setRatingTarget({ reservation: res, mode: "confirm" });
+                                return;
+                              }
+                              await dispatch(
+                                confirmReservationHandover({
+                                  reservationId: res.id,
+                                  packagingOk: true,
+                                  handoverNotes: "Picked up in good condition.",
+                                })
+                              );
+                              loadData();
+                            }}
+                          >
+                            <CheckCircle2 size={14} /> Picked Up
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={async () => {
+                              await dispatch(
+                                confirmReservationHandover({
+                                  reservationId: res.id,
+                                  packagingOk: false,
+                                  handoverNotes:
+                                    "Packaging looked damaged; paused to keep everyone safe.",
+                                })
+                              );
+                              loadData();
+                            }}
+                          >
+                            Report Problem
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={async () => {
+                              await dispatch(
+                                cancelReservationOrder({
+                                  reservationId: res.id,
+                                  reason: "Could not make it in time.",
+                                })
+                              );
+                              loadData();
+                            }}
+                          >
+                            <XCircle size={14} /> Cancel
+                          </button>
+                        </>
+                      )}
+
+                      {res.status === "collected" &&
+                        res.claim_route === "donation" &&
+                        res.recipient === user.id &&
+                        !res.my_rating && (
+                          <button
+                            type="button"
+                            className="btn btn-yellow btn-sm"
+                            onClick={() => setRatingTarget({ reservation: res, mode: "rate" })}
+                          >
+                            <Star size={14} /> Rate Donor
+                          </button>
+                        )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -420,6 +611,48 @@ export default function MarketplacePage() {
           userRole={user?.role}
           onClose={() => setSelectedListing(null)}
           onConfirm={handleReserveConfirm}
+        />
+      )}
+
+      {ratingTarget && (
+        <DonorRatingModal
+          reservation={ratingTarget.reservation}
+          mode={ratingTarget.mode}
+          onClose={() => setRatingTarget(null)}
+          onSkip={async () => {
+            await dispatch(
+              confirmReservationHandover({
+                reservationId: ratingTarget.reservation.id,
+                packagingOk: true,
+                handoverNotes: "Picked up in good condition.",
+              })
+            );
+            setRatingTarget(null);
+            loadData();
+          }}
+          onSubmit={async ({ rating, comment }) => {
+            if (ratingTarget.mode === "confirm") {
+              await dispatch(
+                confirmReservationHandover({
+                  reservationId: ratingTarget.reservation.id,
+                  packagingOk: true,
+                  handoverNotes: "Picked up in good condition.",
+                  rating,
+                  ratingComment: comment,
+                })
+              );
+            } else {
+              await dispatch(
+                rateDonationDonor({
+                  reservationId: ratingTarget.reservation.id,
+                  rating,
+                  comment,
+                })
+              );
+            }
+            setRatingTarget(null);
+            loadData();
+          }}
         />
       )}
     </div>

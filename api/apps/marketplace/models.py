@@ -1,8 +1,12 @@
 """Core domain models for Surplus Marketplace, Yellow Tag bundles, reservations, and audit events."""
 import uuid
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Avg, Count
 from django.utils import timezone
+
+RISKY_RATING_THRESHOLD = 2.5
 
 
 class SurplusListing(models.Model):
@@ -247,3 +251,75 @@ class AlertNotification(models.Model):
         if not self.accepted_at:
             return 0.0
         return round(max(0.0, (self.accepted_at - self.created_at).total_seconds()), 3)
+
+
+class DonorRating(models.Model):
+    """Food-quality rating (1–5 stars) given by a receiver after collecting free food."""
+
+    reservation = models.OneToOneField(
+        Reservation,
+        on_delete=models.CASCADE,
+        related_name="donor_rating",
+    )
+    donor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="received_ratings",
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="given_ratings",
+    )
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    comment = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Donor {self.donor_id} rated {self.rating}/5 by {self.reviewer_id}"
+
+
+def get_donor_rating_stats(donor_id: int) -> dict:
+    """Return average_rating, rating_count, and is_risky (< 2.5) for a single donor."""
+    agg = DonorRating.objects.filter(donor_id=donor_id).aggregate(
+        avg=Avg("rating"), count=Count("id")
+    )
+    count = agg["count"] or 0
+    if count == 0:
+        return {"average_rating": None, "rating_count": 0, "is_risky": False}
+    avg_val = round(float(agg["avg"]), 2)
+    return {
+        "average_rating": avg_val,
+        "rating_count": count,
+        "is_risky": avg_val < RISKY_RATING_THRESHOLD,
+    }
+
+
+def get_donor_rating_stats_map(donor_ids) -> dict[int, dict]:
+    """Batch-compute rating stats for many donors to avoid N+1 queries."""
+    unique_ids = set(donor_ids)
+    if not unique_ids:
+        return {}
+    rows = (
+        DonorRating.objects.filter(donor_id__in=unique_ids)
+        .values("donor_id")
+        .annotate(avg=Avg("rating"), count=Count("id"))
+    )
+    stats = {
+        did: {"average_rating": None, "rating_count": 0, "is_risky": False}
+        for did in unique_ids
+    }
+    for row in rows:
+        count = row["count"] or 0
+        avg_val = round(float(row["avg"]), 2) if count else None
+        stats[row["donor_id"]] = {
+            "average_rating": avg_val,
+            "rating_count": count,
+            "is_risky": bool(count > 0 and avg_val is not None and avg_val < RISKY_RATING_THRESHOLD),
+        }
+    return stats
