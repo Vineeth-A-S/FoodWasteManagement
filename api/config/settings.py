@@ -63,6 +63,11 @@ if BACKEND_URL:
     if backend_host and backend_host not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(backend_host)
 
+# Automatically trust Render's injected service hostname when hosted on Render
+_render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+if _render_host and _render_host not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_render_host)
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -217,6 +222,8 @@ _csrf_origins = set(_normalize_origin(o) for o in _env_list("CSRF_TRUSTED_ORIGIN
 for _origin in (FRONTEND_URL, BACKEND_URL):
     if _origin and _origin.startswith(("http://", "https://")):
         _csrf_origins.add(_origin)
+if _render_host:
+    _csrf_origins.add(f"https://{_render_host}")
 CSRF_TRUSTED_ORIGINS = sorted(o for o in _csrf_origins if o)
 
 if not DEBUG:
