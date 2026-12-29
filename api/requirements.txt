@@ -9,3 +9,4 @@ python-dotenv>=1.0
 dj-database-url>=2.2
 cloudinary>=1.41
 django-cloudinary-storage>=0.4
+gunicorn>=23.0
