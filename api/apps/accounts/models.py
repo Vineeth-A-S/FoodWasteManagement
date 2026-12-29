@@ -27,6 +27,8 @@ class User(AbstractUser):
     service_radius_km = models.FloatField(default=3.0)
     preferred_categories = models.JSONField(default=list, blank=True)
     verified = models.BooleanField(default=False)
+    is_banned = models.BooleanField(default=False, db_index=True)
+    ban_reason = models.CharField(max_length=255, blank=True)
 
     def display_name(self) -> str:
         return self.organization_name or self.get_full_name() or self.username

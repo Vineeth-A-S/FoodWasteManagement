@@ -67,7 +67,15 @@ class SmartFridgeTests(TestCase):
         purchase_dt = date.today() - timedelta(days=4)
 
         with tempfile.TemporaryDirectory() as media_dir:
-            with override_settings(MEDIA_ROOT=media_dir):
+            with override_settings(
+                MEDIA_ROOT=media_dir,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {
+                        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+                    },
+                },
+            ):
                 upload = _make_receipt_png(purchase_dt)
                 scan_resp = self.client.post(
                     "/api/smart-fridge/ocr-drafts/scan/",
@@ -189,3 +197,107 @@ class SmartFridgeTests(TestCase):
             confirm_resp.data["rejected_items"],
             ["Store #9156", "Entry Method Chip Insert"],
         )
+
+    def test_cloudinary_config_url_and_rewind_on_upload(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+
+        api_dir = str(Path(__file__).resolve().parents[2])
+
+        # 1. Verify separate CLOUDINARY_* keys enable MediaCloudinaryStorage
+        env_keys = {
+            **os.environ,
+            "DATABASE_URL": "sqlite:///db.sqlite3",
+            "CLOUDINARY_URL": "",
+            "CLOUDINARY_CLOUD_NAME": "demo-cloud",
+            "CLOUDINARY_API_KEY": "1234567890",
+            "CLOUDINARY_API_SECRET": "super-secret-value",
+            "CLOUDINARY_MEDIA_PREFIX": "harvestloop",
+        }
+        code = """
+import os, django
+os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'
+django.setup()
+from django.conf import settings
+from django.core.files.base import ContentFile
+from unittest.mock import patch
+from cloudinary_storage.storage import MediaCloudinaryStorage
+
+assert settings.USE_CLOUDINARY is True
+assert settings.STORAGES['default']['BACKEND'] == 'cloudinary_storage.storage.MediaCloudinaryStorage'
+assert settings.CLOUDINARY_STORAGE['PREFIX'] == 'harvestloop'
+s = MediaCloudinaryStorage()
+with patch('cloudinary.uploader.upload', return_value={'public_id': 'harvestloop/ocr_originals/test_abc'}) as up:
+    saved = s.save('ocr_originals/test.png', ContentFile(b'PNGDATA'))
+    assert saved == 'harvestloop/ocr_originals/test_abc', saved
+    assert up.call_args.kwargs['folder'] == 'harvestloop/ocr_originals', up.call_args.kwargs
+    url = s.url(saved)
+    assert url.startswith('https://res.cloudinary.com/demo-cloud/image/upload/'), url
+print('OK_KEYS')
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=api_dir,
+            env=env_keys,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+        self.assertIn("OK_KEYS", proc.stdout)
+
+        # 2. Verify single CLOUDINARY_URL also enables MediaCloudinaryStorage
+        env_url = {
+            **os.environ,
+            "DATABASE_URL": "sqlite:///db.sqlite3",
+            "CLOUDINARY_CLOUD_NAME": "",
+            "CLOUDINARY_API_KEY": "",
+            "CLOUDINARY_API_SECRET": "",
+            "CLOUDINARY_URL": "cloudinary://987654:mysecret@url-cloud",
+        }
+        code_url = (
+            "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='config.settings'; "
+            "django.setup(); from django.conf import settings; "
+            "assert settings.USE_CLOUDINARY is True; "
+            "assert settings.CLOUDINARY_CLOUD_NAME == 'url-cloud'; "
+            "assert settings.CLOUDINARY_API_KEY == '987654'; "
+            "assert settings.CLOUDINARY_API_SECRET == 'mysecret'; "
+            "print('OK_URL')"
+        )
+        proc_url = subprocess.run(
+            [sys.executable, "-c", code_url],
+            cwd=api_dir,
+            env=env_url,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_url.returncode, 0, f"stderr: {proc_url.stderr}\nstdout: {proc_url.stdout}")
+        self.assertIn("OK_URL", proc_url.stdout)
+
+        # 3. Verify purge_records deletes stored images on drafts
+        with tempfile.TemporaryDirectory() as media_dir:
+            with override_settings(
+                MEDIA_ROOT=media_dir,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {
+                        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+                    },
+                },
+            ):
+                upload = _make_receipt_png(date.today())
+                scan_resp = self.client.post(
+                    "/api/smart-fridge/ocr-drafts/scan/",
+                    {"image": upload},
+                    format="multipart",
+                )
+                self.assertEqual(scan_resp.status_code, 201)
+                self.assertTrue(scan_resp.data["original_image"])
+                with patch("django.db.models.fields.files.FieldFile.delete") as mock_del:
+                    purge_resp = self.client.delete("/api/smart-fridge/items/purge/")
+                    self.assertEqual(purge_resp.status_code, 200)
+                    self.assertEqual(mock_del.call_count, 2)

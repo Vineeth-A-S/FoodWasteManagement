@@ -9,6 +9,19 @@ from django.utils import timezone
 RISKY_RATING_THRESHOLD = 2.5
 
 
+def validate_whatsapp_number(value: str) -> str:
+    """Clean and validate a WhatsApp phone number (8–15 digits)."""
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return ""
+    digits = "".join(ch for ch in cleaned if ch.isdigit())
+    if len(digits) < 8 or len(digits) > 15:
+        raise ValueError(
+            "Please enter a valid WhatsApp number (8 to 15 digits, e.g. +91 98765 43210)."
+        )
+    return cleaned
+
+
 class SurplusListing(models.Model):
     """Unified surplus inventory item s_i = (c_i, q_i, t_i, e_i, g_i, r_i)."""
 
@@ -82,6 +95,11 @@ class SurplusListing(models.Model):
     # Geospatial location (exact address/coords masked until reservation)
     neighborhood = models.CharField(max_length=120)
     pickup_address_private = models.CharField(max_length=255)
+    contact_whatsapp = models.CharField(
+        max_length=24,
+        blank=True,
+        help_text="Donor WhatsApp number kept private until reservation confirmation.",
+    )
     latitude = models.FloatField(db_index=True)
     longitude = models.FloatField(db_index=True)
 
@@ -322,4 +340,58 @@ def get_donor_rating_stats_map(donor_ids) -> dict[int, dict]:
             "rating_count": count,
             "is_risky": bool(count > 0 and avg_val is not None and avg_val < RISKY_RATING_THRESHOLD),
         }
+    return stats
+
+
+def sync_user_ban_status(donor_id: int) -> dict:
+    """
+    Sync a user's ban status with their average food quality rating.
+    If rating_count > 0 and average_rating < 2.5, ban the account and pause
+    all of their active listings so nobody can reserve food from them.
+    """
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    stats = get_donor_rating_stats(donor_id)
+    user = User.objects.filter(pk=donor_id).first()
+    if user is None or user.is_superuser:
+        return stats
+
+    if stats["is_risky"]:
+        label = "rating" if stats["rating_count"] == 1 else "ratings"
+        reason = (
+            f"Account banned: average food quality rating "
+            f"({stats['average_rating']:.1f}/5 across {stats['rating_count']} {label}) "
+            f"is below 2.5 stars."
+        )
+        if not user.is_banned or user.ban_reason != reason:
+            user.is_banned = True
+            user.ban_reason = reason
+            user.save(update_fields=["is_banned", "ban_reason"])
+
+        # Pause all active listings belonging to the banned donor
+        active_listings = SurplusListing.objects.filter(
+            donor_id=donor_id,
+            platform_status=SurplusListing.PlatformStatus.ACTIVE,
+        )
+        for listing in active_listings:
+            listing.platform_status = SurplusListing.PlatformStatus.PAUSED
+            listing.pause_reason = reason
+            listing.save(update_fields=["platform_status", "pause_reason", "updated_at"])
+            ListingEvent.objects.create(
+                listing=listing,
+                event_type="donor_banned",
+                previous_food_status=listing.food_status,
+                new_food_status=listing.food_status,
+                previous_platform_status=SurplusListing.PlatformStatus.ACTIVE,
+                new_platform_status=SurplusListing.PlatformStatus.PAUSED,
+                reason=reason,
+            )
+    elif user.is_banned and user.ban_reason.startswith(
+        "Account banned: average food quality rating"
+    ):
+        user.is_banned = False
+        user.ban_reason = ""
+        user.save(update_fields=["is_banned", "ban_reason"])
+
     return stats

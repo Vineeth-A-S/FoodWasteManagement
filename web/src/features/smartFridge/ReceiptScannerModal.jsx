@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, Camera, CheckCircle2, FileText, Plus, Trash2, Upload, X } from "lucide-react";
+import { resolveMediaUrl } from "../../config/env";
 
 export default function ReceiptScannerModal({
   activeDraft,
@@ -192,7 +193,7 @@ export default function ReceiptScannerModal({
                   Enhanced Receipt Photo
                 </strong>
                 <img
-                  src={activeDraft.preprocessed_image}
+                  src={resolveMediaUrl(activeDraft.preprocessed_image)}
                   alt="Enhanced receipt"
                   style={{ maxHeight: 140, width: "100%", objectFit: "contain", borderRadius: 8 }}
                 />

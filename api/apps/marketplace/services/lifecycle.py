@@ -140,9 +140,11 @@ def reserve_listing(
     claim_route: str = Reservation.ClaimRoute.SALE,
 ) -> Reservation:
     """Reserve a portion or full bundle from an active listing."""
-    listing = SurplusListing.objects.select_for_update().get(pk=listing_id)
+    listing = SurplusListing.objects.select_for_update().select_related("donor").get(pk=listing_id)
     now = timezone.now()
 
+    if getattr(listing.donor, "is_banned", False):
+        raise ValueError("This donor's account has been banned due to low food quality ratings.")
     if listing.collection_deadline <= now:
         close_expired_listings()
         raise ValueError("Collection deadline has already passed; listing is closed.")

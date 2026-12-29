@@ -214,7 +214,9 @@ class MarketplaceLifecycleTests(TestCase):
         bad = self.client.get("/api/marketplace/listings/?lat=999&lon=77.5857")
         self.assertEqual(bad.status_code, 400)
 
-    def test_donor_rating_average_and_risky_flag(self):
+    def test_donor_rating_average_and_ban_below_2_5(self):
+        from apps.marketplace.models import DonorRating
+
         receiver2 = User.objects.create_user(
             username="con2",
             password="pass1234",
@@ -229,8 +231,8 @@ class MarketplaceLifecycleTests(TestCase):
             title="Free Surplus Produce",
             category=SurplusListing.Category.PRODUCE,
             module_source=SurplusListing.ModuleSource.HOUSEHOLD,
-            total_quantity=5,
-            remaining_quantity=5,
+            total_quantity=6,
+            remaining_quantity=6,
             collection_deadline=timezone.now() + timedelta(hours=3),
             neighborhood="JP Nagar",
             pickup_address_private="Flat 10",
@@ -242,18 +244,19 @@ class MarketplaceLifecycleTests(TestCase):
         )
         create_listing_with_audit(donation, self.retailer)
 
-        # Receiver 1 confirms free donation and rates 2/5 in the same step
+        # Receiver 1 confirms free donation and rates 3/5 -> NOT banned
         r1 = reserve_listing(donation.id, self.consumer, quantity=1, claim_route="donation")
         self.client.force_authenticate(self.consumer)
         confirm_resp = self.client.post(
             f"/api/marketplace/reservations/{r1.id}/confirm/",
-            {"packaging_ok": True, "rating": 2, "rating_comment": "Stale veggies"},
+            {"packaging_ok": True, "rating": 3, "rating_comment": "Decent"},
             format="json",
         )
         self.assertEqual(confirm_resp.status_code, 200)
-        self.assertEqual(confirm_resp.data["donor_rating"], 2.0)
+        self.assertEqual(confirm_resp.data["donor_rating"], 3.0)
         self.assertEqual(confirm_resp.data["donor_rating_count"], 1)
-        self.assertTrue(confirm_resp.data["donor_is_risky"])
+        self.assertFalse(confirm_resp.data["donor_is_risky"])
+        self.assertFalse(confirm_resp.data["donor_is_banned"])
 
         # Duplicate rating is blocked
         dup = self.client.post(
@@ -263,32 +266,38 @@ class MarketplaceLifecycleTests(TestCase):
         )
         self.assertEqual(dup.status_code, 400)
 
-        # Nearby listing now surfaces risky warning + rating
-        list_resp = self.client.get(
-            "/api/marketplace/listings/?lat=12.9063&lon=77.5857&radius_km=3.0"
-        )
-        self.assertEqual(list_resp.status_code, 200)
-        self.assertEqual(list_resp.data[0]["donor_rating"], 2.0)
-        self.assertTrue(list_resp.data[0]["donor_is_risky"])
-
-        # Receiver 2 picks up and rates 3/5 -> average = 2.5 (NOT risky, strictly < 2.5)
+        # Receiver 2 picks up and rates 2/5 -> average = 2.5 (NOT banned, strictly < 2.5)
         r2 = reserve_listing(donation.id, receiver2, quantity=1, claim_route="donation")
         self.client.force_authenticate(receiver2)
         self.client.post(f"/api/marketplace/reservations/{r2.id}/confirm/", {}, format="json")
         rate_resp = self.client.post(
             f"/api/marketplace/reservations/{r2.id}/rate/",
-            {"rating": 3, "comment": "Okay quality"},
+            {"rating": 2, "comment": "Okay quality"},
             format="json",
         )
         self.assertEqual(rate_resp.status_code, 201)
         self.assertEqual(rate_resp.data["donor_rating"], 2.5)
         self.assertEqual(rate_resp.data["donor_rating_count"], 2)
         self.assertFalse(rate_resp.data["donor_is_risky"])
+        self.assertFalse(rate_resp.data["donor_is_banned"])
+
+        # Donor can view their own profile & received ratings at 2.5 average
+        self.client.force_authenticate(self.retailer)
+        me_resp = self.client.get("/api/auth/me/")
+        self.assertEqual(me_resp.status_code, 200)
+        self.assertEqual(me_resp.data["average_rating"], 2.5)
+        self.assertEqual(me_resp.data["rating_count"], 2)
+        self.assertFalse(me_resp.data["is_banned"])
+
+        my_ratings_resp = self.client.get("/api/auth/me/ratings/")
+        self.assertEqual(my_ratings_resp.status_code, 200)
+        self.assertEqual(my_ratings_resp.data["rating_count"], 2)
+        self.assertEqual(len(my_ratings_resp.data["ratings"]), 2)
+        self.assertEqual(my_ratings_resp.data["ban_threshold"], 2.5)
 
         # Donor cannot rate themselves
         r3 = reserve_listing(donation.id, self.consumer, quantity=1, claim_route="donation")
         confirm_collection(r3.id, self.consumer)
-        self.client.force_authenticate(self.retailer)
         self_rate = self.client.post(
             f"/api/marketplace/reservations/{r3.id}/rate/",
             {"rating": 5},
@@ -332,10 +341,142 @@ class MarketplaceLifecycleTests(TestCase):
         )
         self.assertEqual(sale_rate.status_code, 400)
 
-        # User profile exposes average_rating, rating_count, is_risky
+        # Capture a valid JWT for retailer BEFORE ban to verify mid-session blocking
+        self.client.force_authenticate(None)
+        login_ok = self.client.post(
+            "/api/auth/login/",
+            {"username": "ret1", "password": "pass1234"},
+            format="json",
+        )
+        self.assertEqual(login_ok.status_code, 200)
+        old_access = login_ok.data["access"]
+        old_refresh = login_ok.data["refresh"]
+
+        # Receiver 1 rates r3 1/5 -> average = (3 + 2 + 1) / 3 = 2.0 (< 2.5) -> AUTOMATIC BAN!
+        self.client.force_authenticate(self.consumer)
+        ban_rate = self.client.post(
+            f"/api/marketplace/reservations/{r3.id}/rate/",
+            {"rating": 1, "comment": "Spoiled food"},
+            format="json",
+        )
+        self.assertEqual(ban_rate.status_code, 201)
+        self.assertEqual(ban_rate.data["donor_rating"], 2.0)
+        self.assertTrue(ban_rate.data["donor_is_risky"])
+        self.assertTrue(ban_rate.data["donor_is_banned"])
+
+        self.retailer.refresh_from_db()
+        self.assertTrue(self.retailer.is_banned)
+
+        # All active listings from banned donor are automatically paused & hidden
+        donation.refresh_from_db()
+        sale_listing.refresh_from_db()
+        self.assertEqual(donation.platform_status, SurplusListing.PlatformStatus.PAUSED)
+        self.assertEqual(sale_listing.platform_status, SurplusListing.PlatformStatus.PAUSED)
+        list_after_ban = self.client.get(
+            "/api/marketplace/listings/?lat=12.9063&lon=77.5857&radius_km=3.0"
+        )
+        self.assertEqual(len(list_after_ban.data), 0)
+
+        # Existing JWT is immediately blocked from every API endpoint (403 account_banned)
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {old_access}")
+        blocked_me = self.client.get("/api/auth/me/")
+        self.assertEqual(blocked_me.status_code, 403)
+        self.assertEqual(blocked_me.data["code"], "account_banned")
+        blocked_fridge = self.client.get("/api/smart-fridge/items/")
+        self.assertEqual(blocked_fridge.status_code, 403)
+        self.assertEqual(blocked_fridge.data["code"], "account_banned")
+
+        # Token refresh is also blocked
+        self.client.credentials()
+        blocked_refresh = self.client.post(
+            "/api/auth/refresh/", {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(blocked_refresh.status_code, 403)
+        self.assertEqual(blocked_refresh.data["code"], "account_banned")
+
+        # Login is blocked with 403 account_banned
+        blocked_login = self.client.post(
+            "/api/auth/login/",
+            {"username": "ret1", "password": "pass1234"},
+            format="json",
+        )
+        self.assertEqual(blocked_login.status_code, 403)
+        self.assertEqual(blocked_login.data["code"], "account_banned")
+
+        # Deleting the 1/5 review (admin moderation) restores average to 2.5 and unbans
+        DonorRating.objects.get(reservation=r3).delete()
+        self.retailer.refresh_from_db()
+        self.assertFalse(self.retailer.is_banned)
+
+    def test_whatsapp_contact_hidden_until_reservation(self):
+        # Reject invalid short WhatsApp numbers when posting a listing
         self.client.force_authenticate(self.retailer)
-        me_resp = self.client.get("/api/auth/me/")
-        self.assertEqual(me_resp.status_code, 200)
-        self.assertEqual(me_resp.data["average_rating"], 2.5)
-        self.assertEqual(me_resp.data["rating_count"], 2)
-        self.assertFalse(me_resp.data["is_risky"])
+        bad_resp = self.client.post(
+            "/api/marketplace/listings/",
+            {
+                "title": "Evening Bread",
+                "category": "bakery",
+                "total_quantity": 2,
+                "collection_deadline": (timezone.now() + timedelta(hours=3)).isoformat(),
+                "neighborhood": "JP Nagar",
+                "pickup_address_private": "Shop 5",
+                "contact_whatsapp": "123",
+                "latitude": 12.9081,
+                "longitude": 77.5868,
+                "storage_notes": "Ambient dry pack",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_resp.status_code, 400)
+        self.assertIn("contact_whatsapp", bad_resp.data)
+
+        # Valid WhatsApp saves to listing and backfills blank donor profile phone
+        create_resp = self.client.post(
+            "/api/marketplace/listings/",
+            {
+                "title": "Evening Bread",
+                "category": "bakery",
+                "total_quantity": 2,
+                "collection_deadline": (timezone.now() + timedelta(hours=3)).isoformat(),
+                "neighborhood": "JP Nagar",
+                "pickup_address_private": "Shop 5",
+                "contact_whatsapp": "+91 98765 43210",
+                "latitude": 12.9081,
+                "longitude": 77.5868,
+                "route": "donation",
+                "storage_notes": "Ambient dry pack",
+            },
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        listing_id = create_resp.data["id"]
+        self.retailer.refresh_from_db()
+        self.assertEqual(self.retailer.phone, "+91 98765 43210")
+
+        # Receiver with a WhatsApp number browses before reserving -> WhatsApp masked
+        self.consumer.phone = "+91 91234 56789"
+        self.consumer.save(update_fields=["phone"])
+        self.client.force_authenticate(self.consumer)
+        browse_resp = self.client.get(
+            "/api/marketplace/listings/?lat=12.9063&lon=77.5857&radius_km=3.0"
+        )
+        self.assertEqual(browse_resp.status_code, 200)
+        self.assertTrue(browse_resp.data[0]["has_whatsapp_contact"])
+        self.assertEqual(browse_resp.data[0]["donor_whatsapp"], "")
+
+        # Reserving reveals donor_whatsapp and exposes recipient_whatsapp for donor
+        reserve_resp = self.client.post(
+            f"/api/marketplace/listings/{listing_id}/reserve/",
+            {"quantity": 1, "claim_route": "donation"},
+            format="json",
+        )
+        self.assertEqual(reserve_resp.status_code, 201)
+        self.assertEqual(reserve_resp.data["donor_whatsapp"], "+91 98765 43210")
+        self.assertEqual(reserve_resp.data["recipient_whatsapp"], "+91 91234 56789")
+
+        # Browsing after reservation also unlocks donor_whatsapp on the listing card
+        after_resp = self.client.get(
+            "/api/marketplace/listings/?lat=12.9063&lon=77.5857&radius_km=3.0"
+        )
+        self.assertEqual(after_resp.data[0]["donor_whatsapp"], "+91 98765 43210")

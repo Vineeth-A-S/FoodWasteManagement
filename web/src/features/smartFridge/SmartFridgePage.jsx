@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { Link } from "react-router-dom";
 import {
   BellRing,
   CheckCheck,
@@ -10,9 +11,11 @@ import {
   Trash,
 } from "lucide-react";
 import EmptyState from "../../components/common/EmptyState";
-import { demoLogin } from "../auth/authSlice";
+import { apiRequest } from "../../services/apiClient";
+import { fetchCurrentUser } from "../auth/authSlice";
 import FridgeItemCard from "./FridgeItemCard";
 import ReceiptScannerModal from "./ReceiptScannerModal";
+import ShareFreeModal from "./ShareFreeModal";
 import { formatCategory, formatStorage } from "../../utils/labels";
 import {
   addFridgeItemManual,
@@ -46,6 +49,7 @@ export default function SmartFridgePage() {
 
   const [showScanner, setShowScanner] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [shareTarget, setShareTarget] = useState(null); // { itemId, itemName, storageNotes }
   const [statusFilter, setStatusFilter] = useState("");
   const [manualForm, setManualForm] = useState({
     name: "",
@@ -71,23 +75,36 @@ export default function SmartFridgePage() {
   }, [user?.id]);
 
   const handleAction = async (itemId, actionType, payload) => {
+    if (actionType === "offer-donation") {
+      const matchedItem = items.find((it) => it.id === itemId);
+      setShareTarget({
+        itemId,
+        itemName: matchedItem?.name || "fridge item",
+        storageNotes:
+          payload?.storage_notes ||
+          (matchedItem
+            ? `Stored in ${formatStorage(matchedItem.storage_location).toLowerCase()}; still unopened.`
+            : "Stored safely; still unopened."),
+      });
+      return;
+    }
     const res = await dispatch(performFridgeAction({ itemId, actionType, payload }));
     if (!res.error) loadAll();
   };
 
   const handleExport = async () => {
-    const stored = JSON.parse(localStorage.getItem("hl_auth") || "null");
-    const res = await fetch("/api/smart-fridge/items/export/", {
-      headers: stored?.access ? { Authorization: `Bearer ${stored.access}` } : {},
-    });
-    const data = await res.json();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `my_fridge_${user?.username || "home"}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const data = await apiRequest("/smart-fridge/items/export/");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `my_fridge_${user?.username || "home"}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      window.alert(err.message || "Could not export your list.");
+    }
   };
 
   const handleManualAdd = async (e) => {
@@ -155,13 +172,9 @@ export default function SmartFridgePage() {
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => dispatch(demoLogin("household_ananya"))}
-          >
-            Try as Ananya Rao
-          </button>
+          <Link to="/auth" className="btn btn-primary">
+            Sign In
+          </Link>
         )}
       </div>
 
@@ -345,13 +358,9 @@ export default function SmartFridgePage() {
           title="Sign in to track your groceries"
           description="Snap a receipt or add items from home to get reminders when food stays in your fridge over 2 days."
           action={
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => dispatch(demoLogin("household_ananya"))}
-            >
-              Try Sample Home Account
-            </button>
+            <Link to="/auth" className="btn btn-primary">
+              Sign In
+            </Link>
           }
         />
       ) : items.length === 0 ? (
@@ -435,6 +444,31 @@ export default function SmartFridgePage() {
             </table>
           </div>
         </section>
+      )}
+
+      {shareTarget && (
+        <ShareFreeModal
+          itemName={shareTarget.itemName}
+          defaultWhatsapp={user?.phone || ""}
+          defaultStorageNotes={shareTarget.storageNotes}
+          onClose={() => setShareTarget(null)}
+          onConfirm={async (payload) => {
+            const res = await dispatch(
+              performFridgeAction({
+                itemId: shareTarget.itemId,
+                actionType: "offer-donation",
+                payload,
+              })
+            );
+            if (!res.error) {
+              setShareTarget(null);
+              if (!user?.phone && payload.contact_whatsapp) {
+                dispatch(fetchCurrentUser());
+              }
+              loadAll();
+            }
+          }}
+        />
       )}
 
       {showScanner && (

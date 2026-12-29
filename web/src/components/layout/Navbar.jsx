@@ -65,9 +65,14 @@ export default function Navbar() {
 
           {user ? (
             <div className="row-gap">
-              <span className="badge badge-green">
+              <NavLink
+                to="/profile"
+                className="badge badge-green"
+                title="View your profile and food quality ratings"
+                style={{ padding: "0.4rem 0.75rem", fontSize: "0.8rem" }}
+              >
                 {user.display_name} · {formatRole(user.role)}
-              </span>
+              </NavLink>
               <button
                 type="button"
                 className="btn btn-sm"

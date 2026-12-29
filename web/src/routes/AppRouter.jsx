@@ -2,6 +2,7 @@ import React from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import HomePage from "../pages/HomePage";
 import AuthPage from "../features/auth/AuthPage";
+import ProfilePage from "../features/auth/ProfilePage";
 import MarketplacePage from "../features/marketplace/MarketplacePage";
 import YellowTagPage from "../features/yellowTag/YellowTagPage";
 import SmartFridgePage from "../features/smartFridge/SmartFridgePage";
@@ -11,6 +12,7 @@ export default function AppRouter() {
     <Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/auth" element={<AuthPage />} />
+      <Route path="/profile" element={<ProfilePage />} />
       <Route path="/marketplace" element={<MarketplacePage />} />
       <Route path="/yellow-tag" element={<YellowTagPage />} />
       <Route path="/smart-fridge" element={<SmartFridgePage />} />

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import {
   ArrowRight,
@@ -8,29 +8,17 @@ import {
   Refrigerator,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Tag,
-  Users,
 } from "lucide-react";
-import { demoLogin, fetchDemoAccounts } from "../features/auth/authSlice";
 import { fetchImpactMetrics } from "../features/marketplace/marketplaceSlice";
-import { formatRole } from "../utils/labels";
 
 export default function HomePage() {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
-  const { user, demoAccounts } = useSelector((state) => state.auth);
   const { impact } = useSelector((state) => state.marketplace);
 
   useEffect(() => {
-    dispatch(fetchDemoAccounts());
     dispatch(fetchImpactMetrics());
   }, [dispatch]);
-
-  const handleQuickRole = async (username, targetPath) => {
-    await dispatch(demoLogin(username));
-    navigate(targetPath);
-  };
 
   return (
     <div>
@@ -61,7 +49,7 @@ export default function HomePage() {
                   borderColor: "rgba(255,255,255,0.35)",
                 }}
               >
-                Post Shop Deals
+                Shop Deals
               </Link>
               <Link
                 to="/smart-fridge"
@@ -140,7 +128,7 @@ export default function HomePage() {
             safe.
           </p>
           <Link to="/yellow-tag" className="btn btn-yellow" style={{ marginTop: "0.5rem" }}>
-            List a Deal <ArrowRight size={15} />
+            View Deals <ArrowRight size={15} />
           </Link>
         </div>
 
@@ -158,68 +146,6 @@ export default function HomePage() {
           <Link to="/smart-fridge" className="btn btn-primary" style={{ marginTop: "0.5rem" }}>
             Open My Fridge <ArrowRight size={15} />
           </Link>
-        </div>
-      </section>
-
-      <section className="card">
-        <div className="row-between" style={{ marginBottom: "0.85rem" }}>
-          <div>
-            <h3>
-              <Users size={18} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Try the App with a Sample Account
-            </h3>
-            <p className="muted" style={{ margin: 0 }}>
-              {user
-                ? `Signed in as ${user.display_name} (${formatRole(user.role)}). Switch anytime to see another view.`
-                : "Pick an account below to explore right away — no password needed."}
-            </p>
-          </div>
-          <Link to="/auth" className="btn btn-sm">
-            Sign in / Create Account
-          </Link>
-        </div>
-
-        <div className="grid-4">
-          {demoAccounts.map((acc) => {
-            const routeTarget =
-              acc.role === "retailer"
-                ? "/yellow-tag"
-                : acc.role === "household"
-                ? "/smart-fridge"
-                : "/marketplace";
-            const isActive = user?.username === acc.username;
-            return (
-              <div
-                key={acc.id}
-                className="card"
-                style={{
-                  boxShadow: "none",
-                  background: isActive ? "var(--primary-soft)" : "var(--surface-alt)",
-                  padding: "0.95rem",
-                }}
-              >
-                <div className="row-between" style={{ marginBottom: "0.35rem" }}>
-                  <span className="badge badge-green">{formatRole(acc.role)}</span>
-                  {acc.verified && <ShieldCheck size={15} color="var(--success)" />}
-                </div>
-                <strong style={{ display: "block", marginBottom: "0.2rem" }}>
-                  {acc.display_name}
-                </strong>
-                <div className="muted" style={{ fontSize: "0.8rem", marginBottom: "0.65rem" }}>
-                  {acc.neighborhood} · Within {acc.service_radius_km} km
-                </div>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${isActive ? "btn-primary" : ""}`}
-                  style={{ width: "100%" }}
-                  onClick={() => handleQuickRole(acc.username, routeTarget)}
-                >
-                  <Sparkles size={13} />{" "}
-                  {isActive ? "Currently Signed In" : `Continue as ${formatRole(acc.role)}`}
-                </button>
-              </div>
-            );
-          })}
         </div>
       </section>
 

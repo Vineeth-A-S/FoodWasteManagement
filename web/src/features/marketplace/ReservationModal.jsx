@@ -46,8 +46,8 @@ export default function ReservationModal({ listing, userRole, onClose, onConfirm
         )}
 
         <p className="muted" style={{ fontSize: "0.85rem" }}>
-          Once you reserve, we&apos;ll show you the exact pickup address and a short pickup
-          code to share when you arrive.
+          Once you reserve, we&apos;ll show you the exact pickup address, the donor&apos;s
+          WhatsApp number, and a short pickup code so you can message them easily.
         </p>
 
         <form onSubmit={handleSubmit}>

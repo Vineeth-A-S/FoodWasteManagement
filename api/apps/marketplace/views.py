@@ -93,6 +93,7 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
                     SurplusListing.FoodStatus.RESERVED,
                 ],
                 remaining_quantity__gt=0,
+                donor__is_banned=False,
             )
 
         # User coordinates & geofence parameters
@@ -153,6 +154,11 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
         if user.role == "retailer" and module_source == SurplusListing.ModuleSource.MARKETPLACE:
             module_source = SurplusListing.ModuleSource.YELLOW_TAG
 
+        contact_whatsapp = (data.get("contact_whatsapp") or user.phone or "").strip()
+        if contact_whatsapp and not user.phone:
+            user.phone = contact_whatsapp
+            user.save(update_fields=["phone"])
+
         listing = SurplusListing(
             donor=user,
             title=data["title"],
@@ -169,6 +175,7 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
             pickup_address_private=data.get("pickup_address_private")
             or user.address_private
             or user.neighborhood,
+            contact_whatsapp=contact_whatsapp,
             latitude=data.get("latitude", user.latitude),
             longitude=data.get("longitude", user.longitude),
             route=data.get("route", SurplusListing.Route.BOTH),
@@ -240,6 +247,11 @@ class SurplusListingViewSet(viewsets.ModelViewSet):
             or request.user.role == "admin"
         ):
             return Response({"detail": "Not authorized to resume this listing."}, status=403)
+        if getattr(listing.donor, "is_banned", False):
+            return Response(
+                {"detail": "Cannot resume a listing while the donor account is banned."},
+                status=400,
+            )
         if listing.collection_deadline <= timezone.now():
             return Response(
                 {"detail": "Cannot resume an expired listing; safety extension prohibited."},

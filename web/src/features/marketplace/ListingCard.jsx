@@ -1,14 +1,16 @@
 import React from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   EyeOff,
   LockOpen,
   MapPin,
+  MessageCircle,
   ShieldCheck,
-  AlertTriangle,
 } from "lucide-react";
 import CountdownTimer from "../../components/common/CountdownTimer";
 import StatusBadge from "../../components/common/StatusBadge";
+import { buildWhatsAppUrl } from "../../utils/contact";
 import DonorRatingBadge from "./DonorRatingBadge";
 import { formatMatchLabel } from "../../utils/labels";
 
@@ -110,6 +112,38 @@ export default function ListingCard({ listing, onReserve, canReserve }) {
               </>
             )}
           </div>
+          {listing.coordinates_masked ? (
+            listing.has_whatsapp_contact && (
+              <div className="muted" style={{ fontSize: "0.78rem", marginTop: "0.25rem" }}>
+                <MessageCircle size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+                Donor WhatsApp revealed after reservation
+              </div>
+            )
+          ) : (
+            listing.donor_whatsapp && (
+              <div className="row-gap" style={{ fontSize: "0.8rem", marginTop: "0.3rem" }}>
+                <span>
+                  <MessageCircle
+                    size={12}
+                    style={{ verticalAlign: "text-bottom", marginRight: 4, color: "var(--primary)" }}
+                  />
+                  <strong>WhatsApp:</strong> <span className="mono">{listing.donor_whatsapp}</span>
+                </span>
+                <a
+                  href={buildWhatsAppUrl(
+                    listing.donor_whatsapp,
+                    `Hi ${listing.donor_name}, I'm checking about "${listing.title}" on HarvestLoop.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm"
+                  style={{ padding: "0.18rem 0.5rem", fontSize: "0.74rem" }}
+                >
+                  Chat
+                </a>
+              </div>
+            )
+          )}
         </div>
 
         <div style={{ fontSize: "0.82rem" }} className="muted">

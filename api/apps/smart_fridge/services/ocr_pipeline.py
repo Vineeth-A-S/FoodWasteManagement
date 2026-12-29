@@ -10,6 +10,7 @@ import shutil
 from datetime import date
 from pathlib import Path
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
@@ -53,11 +54,18 @@ SKIP_WORDS = (
 )
 
 
+def _configure_tesseract(pytesseract_mod) -> None:
+    cmd = getattr(settings, "TESSERACT_CMD", "")
+    if cmd:
+        pytesseract_mod.pytesseract.tesseract_cmd = cmd
+
+
 def is_tesseract_available() -> bool:
     """Return True if both pytesseract and the system tesseract binary are available."""
     try:
         import pytesseract  # type: ignore
 
+        _configure_tesseract(pytesseract)
         binary = getattr(pytesseract.pytesseract, "tesseract_cmd", "tesseract")
         return bool(shutil.which(binary) or Path(binary).exists())
     except Exception:
@@ -144,6 +152,8 @@ def _run_tesseract(pil_image: Image.Image) -> tuple[str, float, str]:
     """
     try:
         import pytesseract  # type: ignore
+
+        _configure_tesseract(pytesseract)
     except ImportError:
         return "", 0.0, "pytesseract is not installed in the Python environment."
 

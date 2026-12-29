@@ -6,7 +6,14 @@ from .models import User
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
-    list_display = ("username", "role", "organization_name", "neighborhood", "verified")
+    list_display = (
+        "username",
+        "role",
+        "organization_name",
+        "neighborhood",
+        "verified",
+        "is_banned",
+    )
     fieldsets = UserAdmin.fieldsets + (
         (
             "Platform Profile",
@@ -22,6 +29,8 @@ class CustomUserAdmin(UserAdmin):
                     "service_radius_km",
                     "preferred_categories",
                     "verified",
+                    "is_banned",
+                    "ban_reason",
                 )
             },
         ),

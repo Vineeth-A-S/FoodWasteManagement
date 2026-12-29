@@ -1,20 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { KeyRound, ShieldCheck, UserPlus } from "lucide-react";
-import {
-  clearAuthError,
-  demoLogin,
-  fetchDemoAccounts,
-  loginUser,
-  registerUser,
-} from "./authSlice";
-import { formatRole } from "../../utils/labels";
+import { KeyRound, UserPlus } from "lucide-react";
+import { ENV } from "../../config/env";
+import { clearAuthError, loginUser, registerUser } from "./authSlice";
 
 export default function AuthPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { demoAccounts, loading, error, user } = useSelector((state) => state.auth);
+  const { loading, error } = useSelector((state) => state.auth);
 
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({
@@ -25,13 +19,12 @@ export default function AuthPage() {
     organization_name: "",
     neighborhood: "JP Nagar 2nd Phase",
     address_private: "",
-    latitude: 12.9063,
-    longitude: 77.5857,
-    service_radius_km: 3.0,
+    latitude: ENV.DEFAULT_LAT,
+    longitude: ENV.DEFAULT_LON,
+    service_radius_km: ENV.DEFAULT_RADIUS_KM,
   });
 
   useEffect(() => {
-    dispatch(fetchDemoAccounts());
     return () => {
       dispatch(clearAuthError());
     };
@@ -49,7 +42,7 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="grid-2">
+    <div style={{ maxWidth: 480, margin: "1.5rem auto 0" }}>
       <div className="card">
         <div className="row-between" style={{ marginBottom: "1rem" }}>
           <h2>{mode === "login" ? "Sign In" : "Create an Account"}</h2>
@@ -70,6 +63,12 @@ export default function AuthPage() {
             </button>
           </div>
         </div>
+
+        <p className="muted" style={{ marginTop: 0, marginBottom: "1rem", fontSize: "0.9rem" }}>
+          {mode === "login"
+            ? "Welcome back! Sign in to reserve nearby food, manage deals, or track your fridge."
+            : "Join your neighborhood to save fresh food and reduce waste."}
+        </p>
 
         {error && (
           <div className="banner banner-error" role="alert">
@@ -174,50 +173,6 @@ export default function AuthPage() {
             {loading ? "Signing in..." : mode === "login" ? "Sign In" : "Create Account"}
           </button>
         </form>
-      </div>
-
-      <div className="card">
-        <h3>Try a Sample Account</h3>
-        <p className="muted">
-          Want to look around first? Tap any account below to jump straight in — no
-          sign-up needed.
-        </p>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
-          {demoAccounts.map((acc) => (
-            <div
-              key={acc.id}
-              className="row-between"
-              style={{
-                padding: "0.85rem",
-                borderRadius: 12,
-                border: "1px solid var(--border)",
-                background: user?.username === acc.username ? "var(--primary-soft)" : "var(--surface-alt)",
-              }}
-            >
-              <div>
-                <div className="row-gap">
-                  <strong>{acc.display_name}</strong>
-                  <span className="badge badge-green">{formatRole(acc.role)}</span>
-                  {acc.verified && <ShieldCheck size={14} color="var(--success)" />}
-                </div>
-                <div className="muted" style={{ fontSize: "0.82rem" }}>
-                  {acc.neighborhood} · Within {acc.service_radius_km} km
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={async () => {
-                  const res = await dispatch(demoLogin(acc.username));
-                  if (!res.error) navigate("/");
-                }}
-              >
-                Continue
-              </button>
-            </div>
-          ))}
-        </div>
       </div>
     </div>
   );

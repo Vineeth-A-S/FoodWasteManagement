@@ -1,0 +1,24 @@
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python / Django
+api/venv/
+api/.venv/
+**/__pycache__/
+*.py[cod]
+api/staticfiles/
+
+# Node / Vite
+web/node_modules/
+web/dist/
+*.log
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

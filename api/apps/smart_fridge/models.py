@@ -27,9 +27,11 @@ class OCRDraft(models.Model):
     )
     ocr_engine = models.CharField(max_length=32, default="tesseract")
     purchase_date = models.DateField(null=True, blank=True)
-    original_image = models.ImageField(upload_to="ocr_originals/", null=True, blank=True)
+    original_image = models.ImageField(
+        upload_to="ocr_originals/", max_length=255, null=True, blank=True
+    )
     preprocessed_image = models.ImageField(
-        upload_to="ocr_previews/", null=True, blank=True
+        upload_to="ocr_previews/", max_length=255, null=True, blank=True
     )
     preprocessing_steps = models.JSONField(default=list, blank=True)
     raw_text = models.TextField(blank=True)

@@ -10,7 +10,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.marketplace.models import SurplusListing
+from apps.marketplace.models import SurplusListing, validate_whatsapp_number
 from apps.marketplace.services.lifecycle import create_listing_with_audit
 from apps.smart_fridge.models import FridgeItem, FridgeNotification, OCRDraft
 from apps.smart_fridge.serializers import (
@@ -63,6 +63,9 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
         result = run_ocr_pipeline(
             uploaded_file=uploaded_file, raw_text=raw_text, sample_key=sample_key
         )
+        # Rewind stream after Pillow reads it so cloud storage uploads the full image
+        if uploaded_file is not None and hasattr(uploaded_file, "seek"):
+            uploaded_file.seek(0)
         draft = OCRDraft.objects.create(
             owner=request.user,
             source=source,
@@ -80,6 +83,8 @@ class OCRDraftViewSet(viewsets.ModelViewSet):
             ),
         )
         if result["preprocessed_file"] is not None:
+            if hasattr(result["preprocessed_file"], "seek"):
+                result["preprocessed_file"].seek(0)
             draft.preprocessed_image.save(
                 result["preprocessed_file"].name, result["preprocessed_file"], save=True
             )
@@ -340,6 +345,16 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
             deadline = timezone.now() + timedelta(hours=4)
 
         user = request.user
+        raw_whatsapp = str(request.data.get("contact_whatsapp") or "").strip()
+        try:
+            validated_wa = validate_whatsapp_number(raw_whatsapp) if raw_whatsapp else ""
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        contact_whatsapp = (validated_wa or user.phone or "").strip()
+        if contact_whatsapp and not user.phone:
+            user.phone = contact_whatsapp
+            user.save(update_fields=["phone"])
+
         listing = SurplusListing(
             donor=user,
             title=f"Household Surplus: {item.name}",
@@ -359,6 +374,7 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
             collection_deadline=deadline,
             neighborhood=user.neighborhood,
             pickup_address_private=user.address_private or user.neighborhood,
+            contact_whatsapp=contact_whatsapp,
             latitude=user.latitude,
             longitude=user.longitude,
             route=SurplusListing.Route.DONATION,
@@ -415,9 +431,17 @@ class FridgeItemViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["delete"], url_path="purge")
     def purge_records(self, request):
         """Allow household users to delete all personal fridge, notification & OCR history."""
+        user_drafts = OCRDraft.objects.filter(owner=request.user)
+        for draft in user_drafts:
+            for field in (draft.original_image, draft.preprocessed_image):
+                if field and field.name:
+                    try:
+                        field.delete(save=False)
+                    except Exception:
+                        pass
         notifs_deleted, _ = FridgeNotification.objects.filter(owner=request.user).delete()
         items_deleted, _ = FridgeItem.objects.filter(owner=request.user).delete()
-        drafts_deleted, _ = OCRDraft.objects.filter(owner=request.user).delete()
+        drafts_deleted, _ = user_drafts.delete()
         return Response(
             {
                 "deleted_items": items_deleted,

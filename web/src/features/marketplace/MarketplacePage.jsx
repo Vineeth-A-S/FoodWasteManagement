@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   LocateFixed,
   MapPin,
+  MessageCircle,
   PackageCheck,
   RefreshCw,
   SlidersHorizontal,
@@ -15,6 +16,8 @@ import {
 } from "lucide-react";
 import EmptyState from "../../components/common/EmptyState";
 import StatusBadge from "../../components/common/StatusBadge";
+import { ENV } from "../../config/env";
+import { buildWhatsAppUrl } from "../../utils/contact";
 import { updateProfile } from "../auth/authSlice";
 import DonorRatingBadge from "./DonorRatingBadge";
 import DonorRatingModal from "./DonorRatingModal";
@@ -62,9 +65,9 @@ export default function MarketplacePage() {
   const [savingLocation, setSavingLocation] = useState(false);
   const didAutoLocate = useRef(false);
 
-  // Prefer live GPS coordinates -> signed-in account location -> JP Nagar default
-  const effectiveLat = userLocation.lat ?? user?.latitude ?? 12.9063;
-  const effectiveLon = userLocation.lon ?? user?.longitude ?? 77.5857;
+  // Prefer live GPS coordinates -> signed-in account location -> configured default hub
+  const effectiveLat = userLocation.lat ?? user?.latitude ?? ENV.DEFAULT_LAT;
+  const effectiveLon = userLocation.lon ?? user?.longitude ?? ENV.DEFAULT_LON;
 
   const loadData = (overrideCoords = null) => {
     const lat = overrideCoords?.lat ?? effectiveLat;
@@ -130,6 +133,7 @@ export default function MarketplacePage() {
     const res = await dispatch(reserveSurplusListing(payload));
     if (!res.error) {
       setSelectedListing(null);
+      setTab("reservations");
       loadData();
     }
   };
@@ -444,6 +448,50 @@ export default function MarketplacePage() {
                       <div style={{ fontSize: "0.84rem", marginTop: "0.25rem" }}>
                         <strong>Pickup Address:</strong> {res.pickup_address}
                       </div>
+                      {res.donor_whatsapp ? (
+                        <div className="row-gap" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
+                          <span>
+                            <strong>Donor WhatsApp:</strong>{" "}
+                            <span className="mono">{res.donor_whatsapp}</span>
+                          </span>
+                          <a
+                            href={buildWhatsAppUrl(
+                              res.donor_whatsapp,
+                              `Hi ${res.donor_name}, I reserved "${res.listing_title}" on HarvestLoop (pickup code: ${res.pickup_code}).`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-primary btn-sm"
+                            style={{ padding: "0.22rem 0.6rem", fontSize: "0.78rem" }}
+                          >
+                            <MessageCircle size={13} /> Chat on WhatsApp
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.25rem" }}>
+                          Donor has not added a WhatsApp number yet.
+                        </div>
+                      )}
+                      {user && res.donor === user.id && res.recipient_whatsapp && (
+                        <div className="row-gap" style={{ fontSize: "0.84rem", marginTop: "0.3rem" }}>
+                          <span>
+                            <strong>Receiver WhatsApp:</strong>{" "}
+                            <span className="mono">{res.recipient_whatsapp}</span>
+                          </span>
+                          <a
+                            href={buildWhatsAppUrl(
+                              res.recipient_whatsapp,
+                              `Hi ${res.recipient_name}, regarding your HarvestLoop pickup "${res.listing_title}" (code: ${res.pickup_code}).`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm"
+                            style={{ padding: "0.22rem 0.6rem", fontSize: "0.78rem" }}
+                          >
+                            <MessageCircle size={13} /> Message Receiver
+                          </a>
+                        </div>
+                      )}
                       {res.donor_is_risky && res.status === "confirmed" && (
                         <div
                           style={{

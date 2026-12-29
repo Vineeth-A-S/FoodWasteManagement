@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { PlusCircle, ShieldAlert } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { MessageCircle, PlusCircle, ShieldAlert } from "lucide-react";
+import { isValidWhatsAppNumber } from "../../utils/contact";
 
 function defaultDeadlineValue() {
   const dt = new Date(Date.now() + 4 * 3600 * 1000);
@@ -9,7 +10,7 @@ function defaultDeadlineValue() {
   )}:${pad(dt.getMinutes())}`;
 }
 
-export default function BundleForm({ onPublish, disabled }) {
+export default function BundleForm({ onPublish, disabled, defaultWhatsapp = "" }) {
   const [form, setForm] = useState({
     title: "",
     description: "",
@@ -19,18 +20,37 @@ export default function BundleForm({ onPublish, disabled }) {
     unit_weight_kg: 1.0,
     allergens: "Wheat (Gluten), Dairy",
     storage_notes: "Kept refrigerated at 4 C; consume within collection day.",
+    contact_whatsapp: defaultWhatsapp,
     collection_deadline: defaultDeadlineValue(),
     pre_discount_value: 400,
     sale_price: 120,
     route: "sale_or_donation",
     donation_eligible: true,
   });
+  const [formError, setFormError] = useState("");
+
+  useEffect(() => {
+    if (defaultWhatsapp) {
+      setForm((prev) =>
+        prev.contact_whatsapp ? prev : { ...prev, contact_whatsapp: defaultWhatsapp }
+      );
+    }
+  }, [defaultWhatsapp]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const cleanedWa = form.contact_whatsapp.trim();
+    if (!isValidWhatsAppNumber(cleanedWa)) {
+      setFormError(
+        "Please enter a valid WhatsApp number (8 to 15 digits, e.g. +91 98765 43210) so receivers can reach you."
+      );
+      return;
+    }
+    setFormError("");
     const isoDeadline = new Date(form.collection_deadline).toISOString();
     await onPublish({
       ...form,
+      contact_whatsapp: cleanedWa,
       total_quantity: Number(form.total_quantity),
       unit_weight_kg: Number(form.unit_weight_kg),
       pre_discount_value: Number(form.pre_discount_value),
@@ -47,6 +67,12 @@ export default function BundleForm({ onPublish, disabled }) {
         <h3>Post a Surprise Bag Deal</h3>
         <span className="badge badge-yellow">Quick 1-minute listing</span>
       </div>
+
+      {formError && (
+        <div className="banner banner-error" style={{ fontSize: "0.84rem" }}>
+          <span>{formError}</span>
+        </div>
+      )}
 
       <div className="grid-2" style={{ gap: "0.75rem" }}>
         <div className="field">
@@ -195,6 +221,26 @@ export default function BundleForm({ onPublish, disabled }) {
             value={form.storage_notes}
             onChange={(e) => setForm({ ...form, storage_notes: e.target.value })}
           />
+        </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="yt-whatsapp">WhatsApp Number for Pickup *</label>
+        <input
+          id="yt-whatsapp"
+          type="tel"
+          required
+          className="input"
+          placeholder="e.g., +91 98765 43210"
+          value={form.contact_whatsapp}
+          onChange={(e) => {
+            setForm({ ...form, contact_whatsapp: e.target.value });
+            if (formError) setFormError("");
+          }}
+        />
+        <div className="muted" style={{ fontSize: "0.78rem", marginTop: 3 }}>
+          <MessageCircle size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+          Kept private until a receiver reserves this bag, so they can message you on WhatsApp.
         </div>
       </div>
 

@@ -1,7 +1,10 @@
 """Serializers for stakeholder registration, authentication, and profiles."""
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
+from .authentication import build_banned_payload
 
 User = get_user_model()
 
@@ -31,11 +34,21 @@ class UserSerializer(serializers.ModelSerializer):
             "service_radius_km",
             "preferred_categories",
             "verified",
+            "is_banned",
+            "ban_reason",
             "average_rating",
             "rating_count",
             "is_risky",
         )
-        read_only_fields = ("id", "verified", "average_rating", "rating_count", "is_risky")
+        read_only_fields = (
+            "id",
+            "verified",
+            "is_banned",
+            "ban_reason",
+            "average_rating",
+            "rating_count",
+            "is_risky",
+        )
 
     def _get_rating_stats(self, obj):
         cache = getattr(self, "_rating_stats_cache", None)
@@ -105,5 +118,11 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     def validate(self, attrs):
         data = super().validate(attrs)
+        from apps.marketplace.models import sync_user_ban_status
+
+        sync_user_ban_status(self.user.id)
+        self.user.refresh_from_db(fields=["is_banned", "ban_reason"])
+        if self.user.is_banned and not self.user.is_superuser:
+            raise PermissionDenied(build_banned_payload(self.user))
         data["user"] = UserSerializer(self.user).data
         return data

@@ -4,13 +4,15 @@ import {
   CheckCircle2,
   Clock,
   Lock,
+  MessageCircle,
   PauseCircle,
   PlayCircle,
   Tag,
 } from "lucide-react";
 import CountdownTimer from "../../components/common/CountdownTimer";
 import StatusBadge from "../../components/common/StatusBadge";
-import { demoLogin } from "../auth/authSlice";
+import { buildWhatsAppUrl } from "../../utils/contact";
+import { fetchCurrentUser } from "../auth/authSlice";
 import {
   confirmReservationHandover,
   fetchReservations,
@@ -47,32 +49,27 @@ export default function YellowTagPage() {
 
   const handlePublish = async (payload) => {
     const res = await dispatch(publishYellowTagBundle(payload));
-    if (!res.error) reload();
+    if (!res.error) {
+      if (!user?.phone && payload.contact_whatsapp) {
+        dispatch(fetchCurrentUser());
+      }
+      reload();
+    }
   };
 
   return (
     <div>
-        <div className="row-between" style={{ marginBottom: "1rem" }}>
-          <div>
-            <h1 className="row-gap">
-              <Tag size={26} color="#b57d00" /> Yellow Tag Shop Deals
-            </h1>
-            <p className="muted" style={{ margin: 0 }}>
-              Local bakeries, cafes, restaurants, and grocers list end-of-day surprise bags
-              for discounted sale or free donation.
-            </p>
-          </div>
-
-          {!isRetailer && (
-            <button
-              type="button"
-              className="btn btn-yellow"
-              onClick={() => dispatch(demoLogin("bakery_yellowtag"))}
-            >
-              Try as Artisan Crust Bakery
-            </button>
-          )}
+      <div className="row-between" style={{ marginBottom: "1rem" }}>
+        <div>
+          <h1 className="row-gap">
+            <Tag size={26} color="#b57d00" /> Yellow Tag Shop Deals
+          </h1>
+          <p className="muted" style={{ margin: 0 }}>
+            Local bakeries, cafes, restaurants, and grocers list end-of-day surprise bags
+            for discounted sale or free donation.
+          </p>
         </div>
+      </div>
 
       {toast && (
         <div className="banner banner-success">
@@ -100,16 +97,13 @@ export default function YellowTagPage() {
         </div>
       )}
 
-      {isRetailer ? (
+      {isRetailer && (
         <div style={{ marginBottom: "1.4rem" }}>
-          <BundleForm onPublish={handlePublish} disabled={loading} />
-        </div>
-      ) : (
-        <div className="banner banner-info">
-          <span>
-            Browsing current shop deals. Sign in as a <strong>local shop</strong> to post
-            surprise bags, pause deals, or confirm customer pickups.
-          </span>
+          <BundleForm
+            onPublish={handlePublish}
+            disabled={loading}
+            defaultWhatsapp={user?.phone || ""}
+          />
         </div>
       )}
 
@@ -138,6 +132,26 @@ export default function YellowTagPage() {
                     For: {res.recipient_name} · {res.quantity} {res.listing_unit} (
                     {res.claim_route === "donation" ? "Free" : "Paid"})
                   </div>
+                  {res.recipient_whatsapp && (
+                    <div className="row-gap" style={{ fontSize: "0.83rem", marginTop: 4 }}>
+                      <span>
+                        <strong>Receiver WhatsApp:</strong>{" "}
+                        <span className="mono">{res.recipient_whatsapp}</span>
+                      </span>
+                      <a
+                        href={buildWhatsAppUrl(
+                          res.recipient_whatsapp,
+                          `Hi ${res.recipient_name}, regarding your HarvestLoop pickup "${res.listing_title}" (code: ${res.pickup_code}).`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-sm"
+                        style={{ padding: "0.2rem 0.55rem", fontSize: "0.76rem" }}
+                      >
+                        <MessageCircle size={12} /> Chat
+                      </a>
+                    </div>
+                  )}
                 </div>
                 {res.status === "confirmed" && (
                   <button

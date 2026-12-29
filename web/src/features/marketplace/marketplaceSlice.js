@@ -1,91 +1,21 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { ENV } from "../../config/env";
 import { apiRequest } from "../../services/apiClient";
-
-function getBrowserPosition(options) {
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          ok: true,
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lon: Number(pos.coords.longitude.toFixed(6)),
-          accuracyMeters: Math.round(pos.coords.accuracy || 0),
-          source: "gps",
-        }),
-      (err) => resolve({ ok: false, code: err.code, message: err.message }),
-      options
-    );
-  });
-}
-
-async function getApproxNetworkLocation() {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch("https://get.geojs.io/v1/ip/geo.json", {
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const lat = Number(data.latitude);
-    const lon = Number(data.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-    const label = [data.city, data.region].filter(Boolean).join(", ");
-    return {
-      ok: true,
-      lat: Number(lat.toFixed(6)),
-      lon: Number(lon.toFixed(6)),
-      accuracyMeters: null,
-      source: "network",
-      areaLabel: label || null,
-    };
-  } catch {
-    return null;
-  }
-}
+import { getCurrentCoordinates } from "../../utils/geolocation";
 
 export const locateCurrentUser = createAsyncThunk(
   "marketplace/locateUser",
   async (_, { rejectWithValue }) => {
-    if (typeof navigator !== "undefined" && navigator.geolocation) {
-      // 1. Try high-accuracy GPS (fast on phones)
-      const high = await getBrowserPosition({
-        enableHighAccuracy: true,
-        timeout: 6000,
-        maximumAge: 60000,
-      });
-      if (high.ok) return high;
-
-      // Respect explicit permission denial — do not fall back to network IP
-      if (high.code === 1 /* PERMISSION_DENIED */) {
-        return rejectWithValue(
-          "Location permission was denied. Allow location access in your browser to check food within 3 km."
-        );
-      }
-
-      // 2. Fallback to standard/Wi-Fi browser location (much faster on laptops/desktops)
-      const low = await getBrowserPosition({
-        enableHighAccuracy: false,
-        timeout: 8000,
-        maximumAge: 300000,
-      });
-      if (low.ok) return low;
-
-      if (low.code === 1 /* PERMISSION_DENIED */) {
-        return rejectWithValue(
-          "Location permission was denied. Allow location access in your browser to check food within 3 km."
-        );
-      }
+    try {
+      return await getCurrentCoordinates(
+        "Location permission was denied. Allow location access in your browser to check food within 3 km."
+      );
+    } catch (err) {
+      return rejectWithValue(
+        err?.message ||
+          "Your browser couldn't determine a location (common on desktops without GPS). Try allowing location or running on a phone."
+      );
     }
-
-    // 3. Fallback to approximate network/IP location when browser GPS times out (e.g. Linux desktop)
-    const approx = await getApproxNetworkLocation();
-    if (approx) return approx;
-
-    return rejectWithValue(
-      "Your browser couldn't determine a location (common on desktops without GPS). Try allowing location or running on a phone."
-    );
   }
 );
 
@@ -183,7 +113,7 @@ const marketplaceSlice = createSlice({
     alerts: [],
     impact: null,
     filters: {
-      radius_km: 3.0,
+      radius_km: ENV.DEFAULT_RADIUS_KM,
       all_distances: false,
       category: "",
       route: "",
@@ -250,7 +180,10 @@ const marketplaceSlice = createSlice({
       })
       .addCase(reserveSurplusListing.fulfilled, (state, action) => {
         state.reservations.unshift(action.payload);
-        state.toast = `Reserved! Your pickup code is ${action.payload.pickup_code}. Address unlocked in My Pickups.`;
+        const waNote = action.payload.donor_whatsapp
+          ? ` Donor WhatsApp: ${action.payload.donor_whatsapp}.`
+          : "";
+        state.toast = `Reserved! Pickup code: ${action.payload.pickup_code}.${waNote} Address and contact details are ready below.`;
       })
       .addCase(reserveSurplusListing.rejected, (state, action) => {
         state.error = action.error.message;
@@ -277,7 +210,9 @@ const marketplaceSlice = createSlice({
         state.reservations = state.reservations.map((r) =>
           r.id === action.payload.id ? action.payload : r
         );
-        state.toast = action.payload.donor_is_risky
+        state.toast = action.payload.donor_is_banned
+          ? `Rating saved (${action.payload.my_rating.rating}/5). This donor's account has been banned (average ${action.payload.donor_rating}/5, below 2.5).`
+          : action.payload.donor_is_risky
           ? `Rating saved (${action.payload.my_rating.rating}/5). This donor is now marked risky (avg ${action.payload.donor_rating}/5).`
           : `Thanks for rating! Donor average is now ${action.payload.donor_rating}/5 stars.`;
       })

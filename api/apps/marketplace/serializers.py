@@ -9,6 +9,7 @@ from apps.marketplace.models import (
     Reservation,
     SurplusListing,
     get_donor_rating_stats,
+    validate_whatsapp_number,
 )
 from apps.marketplace.services.geofence import mask_coordinates
 
@@ -39,9 +40,12 @@ class SurplusListingSerializer(serializers.ModelSerializer):
     donor_name = serializers.SerializerMethodField()
     donor_role = serializers.SerializerMethodField()
     donor_verified = serializers.SerializerMethodField()
+    donor_whatsapp = serializers.SerializerMethodField()
+    has_whatsapp_contact = serializers.SerializerMethodField()
     donor_rating = serializers.SerializerMethodField()
     donor_rating_count = serializers.SerializerMethodField()
     donor_is_risky = serializers.SerializerMethodField()
+    donor_is_banned = serializers.BooleanField(source="donor.is_banned", read_only=True)
     distance_km = serializers.SerializerMethodField()
     remaining_minutes = serializers.SerializerMethodField()
     ranking_score = serializers.SerializerMethodField()
@@ -62,9 +66,12 @@ class SurplusListingSerializer(serializers.ModelSerializer):
             "donor_name",
             "donor_role",
             "donor_verified",
+            "donor_whatsapp",
+            "has_whatsapp_contact",
             "donor_rating",
             "donor_rating_count",
             "donor_is_risky",
+            "donor_is_banned",
             "title",
             "description",
             "category",
@@ -81,6 +88,7 @@ class SurplusListingSerializer(serializers.ModelSerializer):
             "neighborhood",
             "pickup_address_private",
             "pickup_address",
+            "contact_whatsapp",
             "latitude",
             "longitude",
             "display_latitude",
@@ -117,6 +125,7 @@ class SurplusListingSerializer(serializers.ModelSerializer):
         )
         extra_kwargs = {
             "pickup_address_private": {"write_only": True},
+            "contact_whatsapp": {"write_only": True, "required": False, "allow_blank": True},
             "latitude": {"write_only": True},
             "longitude": {"write_only": True},
         }
@@ -151,6 +160,23 @@ class SurplusListingSerializer(serializers.ModelSerializer):
 
     def get_donor_verified(self, obj):
         return obj.donor.verified
+
+    def _resolve_donor_whatsapp(self, obj) -> str:
+        return (obj.contact_whatsapp or getattr(obj.donor, "phone", "") or "").strip()
+
+    def get_has_whatsapp_contact(self, obj):
+        return bool(self._resolve_donor_whatsapp(obj))
+
+    def get_donor_whatsapp(self, obj):
+        if self._can_see_exact_location(obj):
+            return self._resolve_donor_whatsapp(obj)
+        return ""
+
+    def validate_contact_whatsapp(self, value):
+        try:
+            return validate_whatsapp_number(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
 
     def get_donor_rating(self, obj):
         return self._donor_stats(obj)["average_rating"]
@@ -264,11 +290,14 @@ class ReservationSerializer(serializers.ModelSerializer):
     listing_module = serializers.CharField(source="listing.module_source", read_only=True)
     donor = serializers.IntegerField(source="listing.donor_id", read_only=True)
     donor_name = serializers.SerializerMethodField()
+    donor_whatsapp = serializers.SerializerMethodField()
     donor_rating = serializers.SerializerMethodField()
     donor_rating_count = serializers.SerializerMethodField()
     donor_is_risky = serializers.SerializerMethodField()
+    donor_is_banned = serializers.BooleanField(source="listing.donor.is_banned", read_only=True)
     my_rating = serializers.SerializerMethodField()
     recipient_name = serializers.SerializerMethodField()
+    recipient_whatsapp = serializers.CharField(source="recipient.phone", read_only=True)
     pickup_address = serializers.CharField(
         source="listing.pickup_address_private", read_only=True
     )
@@ -287,12 +316,15 @@ class ReservationSerializer(serializers.ModelSerializer):
             "listing_module",
             "donor",
             "donor_name",
+            "donor_whatsapp",
             "donor_rating",
             "donor_rating_count",
             "donor_is_risky",
+            "donor_is_banned",
             "my_rating",
             "recipient",
             "recipient_name",
+            "recipient_whatsapp",
             "quantity",
             "claim_route",
             "collection_window_start",
@@ -321,6 +353,9 @@ class ReservationSerializer(serializers.ModelSerializer):
 
     def get_donor_name(self, obj):
         return obj.listing.donor.display_name()
+
+    def get_donor_whatsapp(self, obj):
+        return (obj.listing.contact_whatsapp or getattr(obj.listing.donor, "phone", "") or "").strip()
 
     def get_donor_rating(self, obj):
         return self._donor_stats(obj)["average_rating"]

@@ -1,4 +1,6 @@
-const API_BASE = "/api";
+import { ENV } from "../config/env";
+
+const API_BASE = ENV.API_BASE_URL;
 
 function getStoredTokens() {
   try {
@@ -26,6 +28,13 @@ async function refreshAccessToken() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh: stored.refresh }),
     });
+    if (res.status === 403) {
+      const data = await res.json().catch(() => null);
+      if (data?.code === "account_banned" && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hl:account-banned", { detail: data }));
+      }
+      return null;
+    }
     if (!res.ok) return null;
     const data = await res.json();
     const updated = { ...stored, access: data.access };
@@ -70,6 +79,16 @@ export async function apiRequest(path, options = {}) {
     ? await response.json()
     : await response.text();
 
+  if (
+    response.status === 403 &&
+    typeof data === "object" &&
+    data?.code === "account_banned" &&
+    typeof window !== "undefined" &&
+    !path.startsWith("/auth/login/")
+  ) {
+    window.dispatchEvent(new CustomEvent("hl:account-banned", { detail: data }));
+  }
+
   if (!response.ok) {
     const msg =
       typeof data === "object" && data !== null
@@ -78,7 +97,10 @@ export async function apiRequest(path, options = {}) {
             .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
             .join(" | ")
         : `Request failed (${response.status})`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = response.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
